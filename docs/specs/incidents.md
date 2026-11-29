@@ -32,11 +32,11 @@ incident per sensor and type.
 ## Endpoints
 | method | path | roles | request | response | errors |
 |---|---|---|---|---|---|
-| GET | `/api/v1/incidents` | all | page, limit, `status` (multi), `type`, `vehicle_id`, `from`, `to` | `Page[IncidentRead]` newest first | |
-| GET | `/api/v1/incidents/active` | all | | `list[IncidentRead]` (open + acknowledged) | |
-| GET | `/api/v1/incidents/{id}` | all | | `IncidentDetail` (incl. user names, readings) | 404 |
-| POST | `/api/v1/incidents/{id}/acknowledge` | all | | `IncidentRead` | 404, 422 `invalid_status_transition` |
-| POST | `/api/v1/incidents/{id}/resolve` | admin, manager | {resolution_note (1–2000 chars, required)} | `IncidentRead` | 403, 404, 422 |
+| GET | `/api/v1/ops/incidents` | all | page, limit, `status` (multi), `type`, `vehicle_id`, `from`, `to` | `Page[IncidentRead]` newest first | |
+| GET | `/api/v1/ops/incidents/active` | all | | `list[IncidentRead]` (open + acknowledged) | |
+| GET | `/api/v1/ops/incidents/{id}` | all | | `IncidentDetail` (incl. user names, readings) | 404 |
+| POST | `/api/v1/ops/incidents/{id}/acknowledge` | all | | `IncidentRead` | 404, 422 `invalid_status_transition` |
+| POST | `/api/v1/ops/incidents/{id}/resolve` | admin, manager | {resolution_note (1–2000 chars, required)} | `IncidentRead` | 403, 404, 422 |
 
 ## Business rules
 Evaluation applies only to sensors on **active, cold_chain, in_service** vehicles.

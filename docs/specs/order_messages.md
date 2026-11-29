@@ -1,0 +1,84 @@
+# Order messages
+Status: draft
+
+## Purpose
+One message thread per order between the client and Kulmax staff: the written record of what
+was agreed. Messages cannot be edited or deleted. Staff internal notes stay in
+`orders.internal_notes` and never go in the thread.
+
+## Data model
+`order_messages`
+| column | type | constraints |
+|---|---|---|
+| id | uuid | pk |
+| order_id | uuid | fk orders, indexed with created_at |
+| sender_type | varchar(10) | `client` \| `staff` (CHECK) |
+| sender_client_id | uuid | fk clients; set iff sender_type = client (CHECK) |
+| sender_staff_id | uuid | fk users; set iff sender_type = staff (CHECK) |
+| body | text | 1–2000 chars after trimming |
+| read_by_client_at | timestamptz | nullable; meaningful for staff messages |
+| read_by_staff_at | timestamptz | nullable; meaningful for client messages |
+| created_at, updated_at | timestamptz | (updated only by read markers; body never changes) |
+
+## Endpoints
+Client (`/api/v1/client/orders/{order_id}/messages`, tag `client-orders`), client token, own
+orders only (another client's order → 404):
+| method | path | request | response | errors |
+|---|---|---|---|---|
+| GET | `.../messages` | page, limit (oldest first) | `Page[MessageClientOut]` | 404 |
+| POST | `.../messages` | {body} | 201 `MessageClientOut` | 404, 422 `thread_closed`, 429 |
+| POST | `.../messages/read` | | 204 (marks all staff messages read by client) | 404 |
+
+Staff (`/api/v1/ops/orders/{order_id}/messages`, tag `ops-orders`), all staff roles:
+| method | path | request | response | errors |
+|---|---|---|---|---|
+| GET | `.../messages` | page, limit | `Page[MessageOpsOut]` | 404 |
+| POST | `.../messages` | {body} | 201 `MessageOpsOut` | 404, 422 `thread_closed`, 422 `no_client_account` |
+| POST | `.../messages/read` | | 204 (marks all client messages read by staff) | 404 |
+
+`MessageClientOut`: id, sender_type, sender_name ("Kulmax" for staff, or the staff member's
+first name — see open questions), body, created_at, read (bool for the other side).
+`MessageOpsOut`: adds sender_staff_id, sender_client_id, staff full name, both read timestamps.
+
+## Business rules
+1. One thread per order; no separate thread table.
+2. No edit or delete endpoints exist.
+3. When the order is `cancelled` or `rejected`, the thread is read-only: POST → 422
+   `thread_closed`; GET and read markers still work.
+4. Staff can only post on orders that have a `client_id` (walk-in orders without an account
+   have nobody to read the thread) → 422 `no_client_account`.
+5. Unread counts per order: client side = staff messages with `read_by_client_at` null; staff
+   side = client messages with `read_by_staff_at` null. Shown in client and staff order lists
+   (`unread_messages`). Any staff member marking read marks it read for all staff.
+6. Rate limit: max 10 messages per minute per client → 429 `rate_limited`.
+7. Body is stored as plain text (frontend escapes it); trimmed; empty after trim → 422.
+
+## Service interface
+- `unread_counts(session, order_ids, side: "client" | "staff") -> dict[order_id, int]`
+  (called by the orders routers to fill `unread_messages`; imported inside the function to
+  avoid an import cycle, since order_messages depends on orders.service for ownership/status)
+
+## Events published / consumed
+- Publishes `order_message.created` {message_id, order_id, reference, client_id, sender_type}
+  → notifications: client message → staff dashboard feed (no WhatsApp, no email);
+  staff message → email to the client ("You have a new message about ORD-…").
+- Consumes none.
+
+## Jobs
+None.
+
+## Acceptance criteria
+- [ ] Client posts and reads messages on own order; staff posts and reads on any order
+- [ ] Client B gets 404 on list / post / read of client A's thread
+- [ ] Body empty or > 2000 chars → 422
+- [ ] No edit/delete routes exist (405/404)
+- [ ] Rejected or cancelled order: POST → 422 `thread_closed` for both sides; GET still works
+- [ ] Staff post on an order without client → 422 `no_client_account`
+- [ ] Unread counts correct on both sides in order lists; mark-read resets the right side only
+- [ ] 11th client message within a minute → 429
+- [ ] `order_message.created` published; client message → staff dashboard notification; staff message → client email (fake sender)
+
+## Open questions
+- Should clients see the staff member's name, or always "Kulmax"? Draft: "Kulmax".
+- Attachments (photos of goods, delivery notes)? Not built.
+- Is the thread still open after `delivered` (for claims)? Draft: yes.

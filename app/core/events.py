@@ -31,8 +31,14 @@ def subscribe(event_name: str) -> Callable[[Handler], Handler]:
 
 
 async def publish(event_name: str, payload: Any) -> None:
+    """Publish AFTER the business transaction has committed."""
     for handler in list(_handlers[event_name]):
         await handler(payload)
+
+
+def unsubscribe(event_name: str, handler: Handler) -> None:
+    if handler in _handlers[event_name]:
+        _handlers[event_name].remove(handler)
 
 
 def clear_handlers() -> None:

@@ -6,16 +6,28 @@ Tell the right people about incidents through WhatsApp (self-hosted OpenWA), ema
 API) and the dashboard; send reminders; log every attempt. Channels sit behind one `Notifier`
 protocol (ADR 0004).
 
+Also sends every **client email** (account and order updates, see "Client emails" below).
+Other features never send email themselves: they publish events and this feature reacts.
+
+**Build order:** the email slice (notification log, email queue, `EmailNotifier`,
+`FakeNotifier`, templates, staff dashboard feed, client emails) is built together with
+`clients`/`orders`. WhatsApp, reminders, temperature alerts and OpenWA come later with
+`incidents`.
+
 ## Data model
 `notifications` (log + WhatsApp/email queue)
 | column | type | constraints |
 |---|---|---|
 | id | uuid | pk |
 | incident_id | uuid | fk incidents, nullable (system messages, e.g. OpenWA disconnected) |
+| order_id | uuid | fk orders, nullable (order / message emails) |
 | group_key | varchar(64) | nullable; same for all incidents in one grouped offline message |
-| kind | varchar(20) | `alert` \| `reminder` \| `system` |
+| kind | varchar(20) | `alert` \| `reminder` \| `system` \| `client_account` \| `client_order` \| `staff_order` |
+| template | varchar(50) | template name, e.g. `order_dispatched` |
 | channel | varchar(20) | `whatsapp` \| `email` \| `dashboard` |
+| sensitive | bool | true for verify/reset emails: body replaced by `[redacted]` once sent |
 | recipient_user_id | uuid | fk users, nullable |
+| recipient_client_id | uuid | fk clients, nullable |
 | recipient_contact_id | uuid | fk notification_contacts, nullable |
 | recipient_address | varchar(254) | phone or email actually used; null for dashboard |
 | subject | varchar(200) | nullable (email) |
@@ -39,15 +51,44 @@ phone number can be a recipient.
 `class Notifier(Protocol): async def send(self, recipient: Recipient, message: Message) -> SendResult`
 Implementations: `OpenWANotifier` (httpx), `EmailNotifier` (httpx), `DashboardNotifier`, `FakeNotifier`.
 
-## Endpoints
+## Endpoints (staff only; clients have no notification endpoints, they get email)
 | method | path | roles | request | response |
 |---|---|---|---|---|
-| GET | `/api/v1/notifications/feed` | all | page, limit, `unread` | `Page[DashboardNotificationRead]` |
-| POST | `/api/v1/notifications/feed/{id}/read` | all | | `DashboardNotificationRead` |
-| GET | `/api/v1/notifications/log` | admin, manager | page, limit, incident_id, channel, status, from, to | `Page[NotificationLogRead]` |
-| GET/PUT | `/api/v1/notifications/settings` | admin | settings body | `NotificationSettingsRead` |
-| GET/POST/PATCH | `/api/v1/notifications/contacts[/{id}]` | admin | contact body | `NotificationContactRead` |
-| GET | `/api/v1/notifications/whatsapp/status` | admin | | {connected, checked_at} |
+| GET | `/api/v1/ops/notifications/feed` | all staff | page, limit, `unread` | `Page[DashboardNotificationRead]` |
+| POST | `/api/v1/ops/notifications/feed/{id}/read` | all staff | | `DashboardNotificationRead` |
+| GET | `/api/v1/ops/notifications/log` | admin, manager | page, limit, incident_id, order_id, channel, status, from, to | `Page[NotificationLogRead]` |
+| GET/PUT | `/api/v1/ops/notifications/settings` | admin | settings body | `NotificationSettingsRead` |
+| GET/POST/PATCH | `/api/v1/ops/notifications/contacts[/{id}]` | admin | contact body | `NotificationContactRead` |
+| GET | `/api/v1/ops/notifications/whatsapp/status` | admin | | {connected, checked_at} |
+
+## Client emails
+Client updates go **by email only, never WhatsApp** (the OpenWA number is reserved for staff
+temperature alerts). All emails use templates from one module
+(`app/features/notifications/templates.py`), each with a plain-text and an HTML version, and
+links built from `CLIENT_PORTAL_URL`. Every email is logged in `notifications`.
+
+| Event | Recipient | Template |
+|---|---|---|
+| `client.verification_requested` (signup / email change / resend) | client (new email for a change) | `verify_email` (sensitive) |
+| `client.password_reset_requested` | client | `reset_password` (sensitive) |
+| `client.signup_existing_email` | existing client | `account_exists` |
+| `order.created`, source = client_portal | client | `order_received` ("We received your request ORD-…") |
+| `order.created` (any source) | all active managers/admins with email | `staff_new_order` + staff dashboard feed entry |
+| `order.status_changed` → confirmed | client | `order_confirmed` (with collection date) |
+| → rejected | client | `order_rejected` (with reason) |
+| → dispatched | client | `order_dispatched` (truck plate, driver name and phone) |
+| → delivered | client | `order_delivered` |
+| → cancelled | client | `order_cancelled` (with reason if any); not sent when the client cancelled it themselves? see open questions |
+| `order_message.created`, sender = staff | client | `new_message` ("You have a new message about ORD-…" + portal link) |
+| `order_message.created`, sender = client | staff dashboard feed only (no email, no WhatsApp) | — |
+
+Orders without a `client_id` (walk-ins) produce no client emails.
+Client emails never contain `internal_notes`.
+
+Delivery: event handlers write `queued` email rows; the worker job `send_email_queue` sends
+them (every 15 s, up to 3 attempts, then `failed`). Config: `EMAIL_BACKEND` (`fake` |
+`http`), `EMAIL_FROM`, `EMAIL_API_URL`, `EMAIL_API_KEY`, `CLIENT_PORTAL_URL`. `fake` (default in
+development and tests) stores messages in memory / logs them instead of sending.
 
 ## Business rules
 1. Recipients: active users with role manager or admin who have a phone (WhatsApp) / email,
@@ -68,6 +109,9 @@ Implementations: `OpenWANotifier` (httpx), `EmailNotifier` (httpx), `DashboardNo
 
 ## Events published / consumed
 - Consumes `incidents.opened`, `incident.acknowledged`, `incident.resolved`.
+- Consumes `client.verification_requested`, `client.password_reset_requested`,
+  `client.signup_existing_email`, `order.created`, `order.status_changed`,
+  `order_message.created`.
 - Publishes none.
 
 ## Jobs
@@ -77,6 +121,18 @@ Implementations: `OpenWANotifier` (httpx), `EmailNotifier` (httpx), `DashboardNo
 - `check_openwa_session`: every 5 min (rule 7).
 
 ## Acceptance criteria
+Client emails (built first):
+- [ ] Each row of the "Client emails" table queues exactly one email to the right address with the right template (fake sender)
+- [ ] Email change sends the verification to the **new** address
+- [ ] Walk-in orders (no client_id) send no client email
+- [ ] No client email ever contains internal_notes; dispatched email contains plate and driver
+- [ ] Verify/reset bodies are redacted in the log after sending
+- [ ] New order → staff dashboard entry + email to active managers/admins
+- [ ] Client message → staff dashboard entry only; staff message → client email
+- [ ] `send_email_queue` sends queued emails, retries failures up to 3 times, logs status and error
+- [ ] No client notification ever goes to WhatsApp
+
+Staff alerts (built with incidents):
 - [ ] High/low incident → WhatsApp + email + dashboard entries for each manager/admin with contact
 - [ ] Offline incident → email + dashboard only, never WhatsApp
 - [ ] 3 offline sensors in one check → one grouped message per recipient per channel
@@ -91,6 +147,9 @@ Implementations: `OpenWANotifier` (httpx), `EmailNotifier` (httpx), `DashboardNo
 - [ ] Swapping OpenWA for another WhatsApp provider needs only a new `Notifier` class
 
 ## Open questions
+- When the client cancels their own order, send them a confirmation email anyway? Draft: yes.
+- Email handlers run after the business transaction commits; if the process dies in between,
+  an email can be lost. Acceptable for now; a transactional outbox can fix it later.
 - **Should drivers also receive alerts?** (decides whether `notification_contacts` is built, or
   whether to use the driver phone from orders).
 - **Email provider** (Resend, Brevo, SendGrid, ...), sender address and domain — deferred.

@@ -2,6 +2,6 @@ from fastapi import APIRouter
 
 from app.core.errors import ERROR_RESPONSES
 
-router = APIRouter(prefix="/sales", tags=["sales"], responses=ERROR_RESPONSES)
+router = APIRouter(prefix="/sales", tags=["ops-sales"], responses=ERROR_RESPONSES)
 
 # Not implemented yet. See docs/specs/sales.md.

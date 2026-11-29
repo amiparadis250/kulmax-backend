@@ -9,7 +9,7 @@ from app.features.auth import service
 from app.features.auth.schemas import LoginRequest, MeRead, RefreshRequest, TokenResponse
 from app.features.users import service as users_service
 
-router = APIRouter(prefix="/auth", tags=["auth"], responses=ERROR_RESPONSES)
+router = APIRouter(prefix="/auth", tags=["ops-auth"], responses=ERROR_RESPONSES)
 
 
 # Public: no require_roles (you cannot have a role before logging in).

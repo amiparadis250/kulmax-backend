@@ -26,9 +26,9 @@ Index on `sale_date`, `vehicle_id`.
 ## Endpoints (all roles)
 | method | path | request | response | errors |
 |---|---|---|---|---|
-| GET | `/api/v1/sales` | page, limit, `from`, `to` (sale_date), `vehicle_id`, `payment_method` | `Page[SaleRead]` + `total_amount` for the filter | |
-| POST | `/api/v1/sales` | `SaleCreate` {sale_date, origin, destination, vehicle_id, amount, payment_method, payment_reference?, note?} | 201 `SaleRead` | 404/422 vehicle, 422 |
-| GET | `/api/v1/sales/{id}` | | `SaleRead` (with recorded_by name) | 404 |
+| GET | `/api/v1/ops/sales` | page, limit, `from`, `to` (sale_date), `vehicle_id`, `payment_method` | `Page[SaleRead]` + `total_amount` for the filter | |
+| POST | `/api/v1/ops/sales` | `SaleCreate` {sale_date, origin, destination, vehicle_id, amount, payment_method, payment_reference?, note?} | 201 `SaleRead` | 404/422 vehicle, 422 |
+| GET | `/api/v1/ops/sales/{id}` | | `SaleRead` (with recorded_by name) | 404 |
 
 ## Business rules
 1. No link to orders anywhere (schema, API, code).

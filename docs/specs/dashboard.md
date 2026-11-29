@@ -11,11 +11,12 @@ None.
 ## Endpoints
 | method | path | roles | response |
 |---|---|---|---|
-| GET | `/api/v1/dashboard` | all | `DashboardRead` |
+| GET | `/api/v1/ops/dashboard` | all | `DashboardRead` |
 
 `DashboardRead`:
-- `orders_by_status`: {pending, confirmed_dispatched, delivered, rejected} counts (draft: all time
-  for pending/dispatched, today for delivered/rejected)
+- `orders_by_status`: {pending, confirmed, dispatched, delivered, rejected, cancelled} counts
+  (draft: all time for pending/confirmed/dispatched, today for the final statuses)
+- `new_client_orders`: pending orders from the client portal not yet handled
 - `recent_sales`: last 10 sales {id, sale_date, origin, destination, vehicle plate, amount}
   + `sales_today_total`
 - `vehicles`: one tile per active cold-chain vehicle {vehicle_id, plate, in_service, min, max,

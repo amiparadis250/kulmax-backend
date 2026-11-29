@@ -13,6 +13,7 @@ from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
+import app.core.rate_limit  # noqa: F401 - registers the core-owned table
 from app.core.config import get_settings
 from app.core.db import Base
 from app.features import import_feature_modules

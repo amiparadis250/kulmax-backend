@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_minutes: int = 30
     refresh_token_days: int = 7
+    client_access_token_minutes: int = 15
+    client_refresh_token_days: int = 30
 
     cors_origins: list[str] = ["http://localhost:3000"]
     business_timezone: str = "Africa/Kigali"

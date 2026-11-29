@@ -32,12 +32,12 @@ CHECK: `min_temp_c < max_temp_c` when both set.
 ## Endpoints
 | method | path | roles | request | response | errors |
 |---|---|---|---|---|---|
-| GET | `/api/v1/vehicles` | all | query: page, limit, `type`, `in_service`, `is_active`, `q` (plate) | `Page[VehicleRead]` | |
-| POST | `/api/v1/vehicles` | admin | {plate, type, min_temp_c?, max_temp_c?, in_service?} | 201 `VehicleRead` | 409 `plate_taken`, 422 `invalid_limits` |
-| GET | `/api/v1/vehicles/{id}` | all | | `VehicleRead` | 404 |
-| PATCH | `/api/v1/vehicles/{id}` | admin | {plate?, type?, in_service?, is_active?} | `VehicleRead` | 404, 409, 422 |
-| PUT | `/api/v1/vehicles/{id}/temperature-limits` | all | {min_temp_c, max_temp_c} | `VehicleRead` | 404, 422 `invalid_limits`, 422 `not_cold_chain` |
-| GET | `/api/v1/vehicles/{id}/temperature-limits/history` | all | page, limit | `Page[LimitChangeRead]` (newest first, with changed_by name) | 404 |
+| GET | `/api/v1/ops/vehicles` | all | query: page, limit, `type`, `in_service`, `is_active`, `q` (plate) | `Page[VehicleRead]` | |
+| POST | `/api/v1/ops/vehicles` | admin | {plate, type, min_temp_c?, max_temp_c?, in_service?} | 201 `VehicleRead` | 409 `plate_taken`, 422 `invalid_limits` |
+| GET | `/api/v1/ops/vehicles/{id}` | all | | `VehicleRead` | 404 |
+| PATCH | `/api/v1/ops/vehicles/{id}` | admin | {plate?, type?, in_service?, is_active?} | `VehicleRead` | 404, 409, 422 |
+| PUT | `/api/v1/ops/vehicles/{id}/temperature-limits` | all | {min_temp_c, max_temp_c} | `VehicleRead` | 404, 422 `invalid_limits`, 422 `not_cold_chain` |
+| GET | `/api/v1/ops/vehicles/{id}/temperature-limits/history` | all | page, limit | `Page[LimitChangeRead]` (newest first, with changed_by name) | 404 |
 
 ## Business rules
 1. Plate is unique after normalisation (`rad 123 a` == `RAD123A`).

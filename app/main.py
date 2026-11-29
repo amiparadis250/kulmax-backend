@@ -1,4 +1,8 @@
-"""API entry point: `uvicorn app.main:app`."""
+"""API entry point: `uvicorn app.main:app`.
+
+Two audiences (ADR 0006): staff routers are mounted under `/api/v1/ops`, client routers under
+`/api/v1/client`. Device ingest will be mounted under `/api/v1/ingest`.
+"""
 
 from fastapi import APIRouter, Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -9,33 +13,40 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings, get_settings
 from app.core.db import get_session
 from app.core.errors import AppError, ErrorResponse, register_error_handlers
-from app.features.auth.router import router as auth_router
-from app.features.dashboard.router import router as dashboard_router
-from app.features.incidents.router import router as incidents_router
-from app.features.notifications.router import router as notifications_router
-from app.features.orders.router import router as orders_router
-from app.features.readings.router import router as readings_router
-from app.features.reports.router import router as reports_router
-from app.features.sales.router import router as sales_router
-from app.features.sensors.router import router as sensors_router
-from app.features.users.router import router as users_router
-from app.features.vehicles.router import router as vehicles_router
+from app.features.auth.router_ops import router as auth_ops
+from app.features.clients.router_client import router as clients_client
+from app.features.clients.router_ops import router as clients_ops
+from app.features.dashboard.router_ops import router as dashboard_ops
+from app.features.incidents.router_ops import router as incidents_ops
+from app.features.notifications.router_ops import router as notifications_ops
+from app.features.orders.router_client import router as orders_client
+from app.features.orders.router_ops import router as orders_ops
+from app.features.readings.router_ops import router as readings_ops
+from app.features.reports.router_ops import router as reports_ops
+from app.features.sales.router_ops import router as sales_ops
+from app.features.sensors.router_ops import router as sensors_ops
+from app.features.users.router_ops import router as users_ops
+from app.features.vehicles.router_ops import router as vehicles_ops
 
-API_PREFIX = "/api/v1"
+OPS_PREFIX = "/api/v1/ops"
+CLIENT_PREFIX = "/api/v1/client"
 
-FEATURE_ROUTERS: tuple[APIRouter, ...] = (
-    auth_router,
-    users_router,
-    vehicles_router,
-    sensors_router,
-    readings_router,
-    incidents_router,
-    notifications_router,
-    orders_router,
-    sales_router,
-    reports_router,
-    dashboard_router,
+OPS_ROUTERS: tuple[APIRouter, ...] = (
+    auth_ops,
+    users_ops,
+    clients_ops,
+    vehicles_ops,
+    sensors_ops,
+    readings_ops,
+    incidents_ops,
+    notifications_ops,
+    orders_ops,
+    sales_ops,
+    reports_ops,
+    dashboard_ops,
 )
+
+CLIENT_ROUTERS: tuple[APIRouter, ...] = (clients_client, orders_client)
 
 
 class HealthResponse(BaseModel):
@@ -61,8 +72,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(
         title="Kulmax API",
-        version="0.1.0",
-        description="Orders, sales, cold-chain temperature monitoring and alerts for Kulmax.",
+        version="0.2.0",
+        description=(
+            "Kulmax transport: client portal (`/api/v1/client`) and operations "
+            "(`/api/v1/ops`): orders, sales, cold-chain temperature monitoring and alerts."
+        ),
     )
     app.add_middleware(
         CORSMiddleware,
@@ -88,8 +102,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ) from exc
         return HealthResponse(status="ok", database="ok")
 
-    for router in FEATURE_ROUTERS:
-        app.include_router(router, prefix=API_PREFIX)
+    for router in OPS_ROUTERS:
+        app.include_router(router, prefix=OPS_PREFIX)
+    for router in CLIENT_ROUTERS:
+        app.include_router(router, prefix=CLIENT_PREFIX)
 
     return app
 

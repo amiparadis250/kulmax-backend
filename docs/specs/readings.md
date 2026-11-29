@@ -25,9 +25,9 @@ Internal schema `ReadingIn` {measured_at: aware datetime, temperature_c: Decimal
 ## Endpoints
 | method | path | roles | request | response | errors |
 |---|---|---|---|---|---|
-| POST | `/api/v1/readings/ingest` | device token (`X-Device-Token` header), no user JWT | one reading or a list (max 1000), format per adapter; first adapter: JSON `{"readings": [{"measured_at", "temperature_c"}]}` or a single object | `IngestResult` {accepted, duplicates, rejected: [{index, reason}]} | 401 `invalid_device_token`, 422 |
-| GET | `/api/v1/readings` | all | `vehicle_id` or `sensor_id` (one required), `from`, `to`, page, limit (max 1000 here) | `Page[ReadingRead]` ordered by measured_at | 422 |
-| GET | `/api/v1/readings/latest` | all | | `list[LatestReadingRead]` one per active cold-chain vehicle | |
+| POST | `/api/v1/ingest/readings` | device token (`X-Device-Token` header), no user JWT | one reading or a list (max 1000), format per adapter; first adapter: JSON `{"readings": [{"measured_at", "temperature_c"}]}` or a single object | `IngestResult` {accepted, duplicates, rejected: [{index, reason}]} | 401 `invalid_device_token`, 422 |
+| GET | `/api/v1/ops/readings` | all | `vehicle_id` or `sensor_id` (one required), `from`, `to`, page, limit (max 1000 here) | `Page[ReadingRead]` ordered by measured_at | 422 |
+| GET | `/api/v1/ops/readings/latest` | all | | `list[LatestReadingRead]` one per active cold-chain vehicle | |
 
 ## Business rules
 1. Ingest authenticates the device by its token (sensors.service), never by a user JWT.

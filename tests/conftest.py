@@ -115,7 +115,7 @@ def make_user(session: AsyncSession) -> MakeUser:
 
 
 def auth_headers(user: User) -> dict[str, str]:
-    token, _ = create_token(user.id, "access")
+    token, _ = create_token(user.id, "access", audience="staff")
     return {"Authorization": f"Bearer {token}"}
 
 

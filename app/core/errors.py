@@ -23,12 +23,14 @@ class AppError(Exception):
         *,
         code: str | None = None,
         details: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> None:
         super().__init__(message)
         self.message = message
         if code is not None:
             self.code = code
         self.details = details or {}
+        self.headers = headers or {}
 
 
 class NotFoundError(AppError):
@@ -58,6 +60,11 @@ class BusinessRuleError(AppError):
     code = "business_rule_violation"
 
 
+class RateLimitedError(AppError):
+    status_code = status.HTTP_429_TOO_MANY_REQUESTS
+    code = "rate_limited"
+
+
 class ErrorDetail(BaseModel):
     code: str
     message: str
@@ -76,11 +83,13 @@ def error_body(code: str, message: str, details: dict[str, Any] | None = None) -
 
 async def _app_error_handler(_: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, AppError)  # noqa: S101
-    headers = {"WWW-Authenticate": "Bearer"} if isinstance(exc, AuthenticationError) else None
+    headers = dict(exc.headers)
+    if isinstance(exc, AuthenticationError):
+        headers.setdefault("WWW-Authenticate", "Bearer")
     return JSONResponse(
         status_code=exc.status_code,
         content=error_body(exc.code, exc.message, exc.details),
-        headers=headers,
+        headers=headers or None,
     )
 
 
@@ -120,3 +129,6 @@ ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     409: {"model": ErrorResponse},
     422: {"model": ErrorResponse},
 }
+
+# For routes that are rate-limited.
+RATE_LIMITED_RESPONSES: dict[int | str, dict[str, Any]] = {429: {"model": ErrorResponse}}

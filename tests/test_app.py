@@ -20,7 +20,7 @@ async def test_unknown_route_uses_error_shape(client: AsyncClient) -> None:
 
 async def test_cors_allows_configured_frontend_origin(client: AsyncClient) -> None:
     response = await client.options(
-        "/api/v1/auth/login",
+        "/api/v1/ops/auth/login",
         headers={"Origin": "http://localhost:3000", "Access-Control-Request-Method": "POST"},
     )
     assert response.headers["access-control-allow-origin"] == "http://localhost:3000"
@@ -29,7 +29,7 @@ async def test_cors_allows_configured_frontend_origin(client: AsyncClient) -> No
 async def test_openapi_has_feature_tags(client: AsyncClient) -> None:
     schema = (await client.get("/openapi.json")).json()
     tags = {tag for path in schema["paths"].values() for op in path.values() for tag in op["tags"]}
-    assert {"auth", "users", "health"} <= tags
+    assert {"ops-auth", "ops-users", "health"} <= tags
 
 
 async def test_event_bus_delivers_to_subscribers() -> None:

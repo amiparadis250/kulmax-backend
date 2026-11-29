@@ -13,11 +13,11 @@ All take `from` and `to` (dates, inclusive, interpreted in Africa/Kigali) and `f
 (CSV → `text/csv` with `Content-Disposition: attachment; filename=<report>_<from>_<to>.csv`).
 | method | path | extra filters | JSON response |
 |---|---|---|---|
-| GET | `/api/v1/reports/orders` | status, service_type, vehicle_id | rows + counts by status / service type |
-| GET | `/api/v1/reports/sales` | vehicle_id, payment_method | rows + totals by vehicle, by payment method, grand total |
-| GET | `/api/v1/reports/temperatures` | vehicle_id (required), `bucket` (`raw`\|`15m`\|`1h`\|`1d`) | per bucket: min / avg / max, reading count |
-| GET | `/api/v1/reports/incidents` | type, status, vehicle_id | rows + counts by type, mean time to acknowledge / resolve |
-| GET | `/api/v1/reports/offline-periods` | vehicle_id | rows + total offline duration per vehicle |
+| GET | `/api/v1/ops/reports/orders` | status, service_type, vehicle_id | rows + counts by status / service type |
+| GET | `/api/v1/ops/reports/sales` | vehicle_id, payment_method | rows + totals by vehicle, by payment method, grand total |
+| GET | `/api/v1/ops/reports/temperatures` | vehicle_id (required), `bucket` (`raw`\|`15m`\|`1h`\|`1d`) | per bucket: min / avg / max, reading count |
+| GET | `/api/v1/ops/reports/incidents` | type, status, vehicle_id | rows + counts by type, mean time to acknowledge / resolve |
+| GET | `/api/v1/ops/reports/offline-periods` | vehicle_id | rows + total offline duration per vehicle |
 Errors: 403 for staff, 422 for `from > to` or a range over the max (draft: 366 days).
 
 ## Business rules

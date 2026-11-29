@@ -16,7 +16,9 @@ from tests.conftest import DEFAULT_PASSWORD, MakeUser, auth_headers
 async def _login(
     client: AsyncClient, email: str, password: str = DEFAULT_PASSWORD
 ) -> dict[str, Any]:
-    response = await client.post("/api/v1/auth/login", json={"email": email, "password": password})
+    response = await client.post(
+        "/api/v1/ops/auth/login", json={"email": email, "password": password}
+    )
     return {"status": response.status_code, "body": response.json()}
 
 
@@ -36,7 +38,7 @@ async def test_login_returns_tokens_and_records_last_login(
     assert body["refresh_token"]
 
     me = await client.get(
-        "/api/v1/auth/me", headers={"Authorization": f"Bearer {body['access_token']}"}
+        "/api/v1/ops/auth/me", headers={"Authorization": f"Bearer {body['access_token']}"}
     )
     assert me.json()["last_login_at"] is not None
 
@@ -77,7 +79,7 @@ async def test_me_returns_current_user_for_every_role(
 ) -> None:
     user = await make_user(role, full_name="Me Myself", phone="0788111222")
 
-    response = await client.get("/api/v1/auth/me", headers=auth_headers(user))
+    response = await client.get("/api/v1/ops/auth/me", headers=auth_headers(user))
 
     assert response.status_code == 200
     body = response.json()
@@ -88,14 +90,16 @@ async def test_me_returns_current_user_for_every_role(
 
 
 async def test_me_requires_token(client: AsyncClient) -> None:
-    response = await client.get("/api/v1/auth/me")
+    response = await client.get("/api/v1/ops/auth/me")
     assert response.status_code == 401
     assert response.headers["www-authenticate"] == "Bearer"
 
 
 async def test_me_rejects_refresh_token(client: AsyncClient, staff: User) -> None:
-    refresh, _ = create_token(staff.id, "refresh")
-    response = await client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {refresh}"})
+    refresh, _ = create_token(staff.id, "refresh", audience="staff")
+    response = await client.get(
+        "/api/v1/ops/auth/me", headers={"Authorization": f"Bearer {refresh}"}
+    )
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "invalid_token"
 
@@ -103,11 +107,18 @@ async def test_me_rejects_refresh_token(client: AsyncClient, staff: User) -> Non
 async def test_me_rejects_expired_token(client: AsyncClient, staff: User) -> None:
     settings = get_settings()
     expired = jwt.encode(
-        {"sub": str(staff.id), "type": "access", "exp": utcnow() - timedelta(seconds=1)},
+        {
+            "sub": str(staff.id),
+            "aud": "staff",
+            "type": "access",
+            "exp": utcnow() - timedelta(seconds=1),
+        },
         settings.jwt_secret,
         algorithm=settings.jwt_algorithm,
     )
-    response = await client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {expired}"})
+    response = await client.get(
+        "/api/v1/ops/auth/me", headers={"Authorization": f"Bearer {expired}"}
+    )
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "token_expired"
 
@@ -123,7 +134,7 @@ async def test_me_rejects_expired_token(client: AsyncClient, staff: User) -> Non
     ],
 )
 async def test_me_rejects_invalid_tokens(client: AsyncClient, token: str) -> None:
-    response = await client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})
+    response = await client.get("/api/v1/ops/auth/me", headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "invalid_token"
 
@@ -135,26 +146,26 @@ async def test_refresh_issues_new_tokens(client: AsyncClient, staff: User) -> No
     login = (await _login(client, staff.email))["body"]
 
     response = await client.post(
-        "/api/v1/auth/refresh", json={"refresh_token": login["refresh_token"]}
+        "/api/v1/ops/auth/refresh", json={"refresh_token": login["refresh_token"]}
     )
 
     assert response.status_code == 200
     body = response.json()
     assert body["access_token"] != login["access_token"]
     me = await client.get(
-        "/api/v1/auth/me", headers={"Authorization": f"Bearer {body['access_token']}"}
+        "/api/v1/ops/auth/me", headers={"Authorization": f"Bearer {body['access_token']}"}
     )
     assert me.status_code == 200
 
 
 async def test_refresh_rejects_access_token(client: AsyncClient, staff: User) -> None:
-    access, _ = create_token(staff.id, "access")
-    response = await client.post("/api/v1/auth/refresh", json={"refresh_token": access})
+    access, _ = create_token(staff.id, "access", audience="staff")
+    response = await client.post("/api/v1/ops/auth/refresh", json={"refresh_token": access})
     assert response.status_code == 401
 
 
 async def test_refresh_rejects_deactivated_user(client: AsyncClient, make_user: MakeUser) -> None:
     user = await make_user(Role.STAFF, is_active=False)
-    refresh, _ = create_token(user.id, "refresh")
-    response = await client.post("/api/v1/auth/refresh", json={"refresh_token": refresh})
+    refresh, _ = create_token(user.id, "refresh", audience="staff")
+    response = await client.post("/api/v1/ops/auth/refresh", json={"refresh_token": refresh})
     assert response.status_code == 401

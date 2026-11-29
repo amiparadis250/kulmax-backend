@@ -11,7 +11,7 @@ from app.core.roles import ADMINS, Role
 from app.features.users import service
 from app.features.users.schemas import UserCreate, UserRead, UserUpdate
 
-router = APIRouter(prefix="/users", tags=["users"], responses=ERROR_RESPONSES)
+router = APIRouter(prefix="/users", tags=["ops-users"], responses=ERROR_RESPONSES)
 
 
 @router.get("", response_model=Page[UserRead], dependencies=[Depends(require_roles(*ADMINS))])

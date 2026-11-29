@@ -1,9 +1,12 @@
 # Kulmax backend
 
 FastAPI API for **Kulmax**, a transport company in Rwanda. Single business, no multi-tenancy.
-Only Kulmax employees log in (browser, separate Next.js app). Customers and drivers have no accounts.
+Two audiences, each with its own Next.js app: **staff** (operations app) and **clients**
+(individuals and businesses, client portal). Drivers have no accounts.
 
-What it does: **orders** (transport requests), **sales** (money earned; never linked to orders),
+What it does: **orders** (shipment requests: clients create them on the portal, staff handle
+them), **order messages** (client ↔ Kulmax thread per order), **clients** (portal accounts),
+**sales** (money earned; never linked to orders),
 **temperature monitoring** of ~10 cold-chain vehicles (sensors → GSM gateway → this API), and
 **incidents + alerts** (high / low / offline) via WhatsApp (self-hosted OpenWA), email and dashboard.
 
@@ -15,12 +18,15 @@ All times stored in UTC (`timestamptz`); business timezone `Africa/Kigali` (`cor
 
 ## Layout (feature-based vertical slices)
 ```
-app/main.py            create_app(): CORS, error handlers, /health, includes FEATURE_ROUTERS
+app/main.py            create_app(): CORS, error handlers, /health, mounts OPS_ROUTERS under
+                       /api/v1/ops, CLIENT_ROUTERS under /api/v1/client, ingest under /api/v1/ingest
 app/worker.py          APScheduler process; auto-loads every features/*/jobs.py `register()`
 app/core/              plumbing only, no business rules:
-  config  db (Base, EntityMixin, get_session)  security (hash, JWT)  auth (get_current_user,
-  require_roles, CurrentUser)  roles  errors  events  time  pagination
-app/features/<name>/   models  schemas  repository  service  router  [dependencies] [jobs] [cli]
+  config  db (Base, EntityMixin, get_session)  security (hash, JWT with aud)  auth
+  (get_current_user + require_roles for staff; get_current_client for clients)  roles  errors
+  events  time  pagination  rate_limit
+app/features/<name>/   models  schemas  repository  service  router_ops | router_client
+                       [dependencies] [jobs] [templates] [cli]
 migrations/            Alembic (async); env.py auto-imports every features/*/models.py
 tests/                 conftest.py (fixtures) + features/<name>/test_*.py
 docs/specs/<name>.md   one spec per feature: the source of truth for behaviour
@@ -29,16 +35,35 @@ docs/decisions/        ADRs
 Reference features to copy: **`users`** (CRUD, rules, CLI) and **`auth`** (no tables, uses
 another feature's service).
 
+## Two audiences (ADR 0006)
+| | staff | clients |
+|---|---|---|
+| URL prefix | `/api/v1/ops/...` | `/api/v1/client/...` |
+| token | JWT `aud=staff`, stateless refresh | JWT `aud=client` (15 min) + stored, rotated refresh token |
+| dependency | `require_roles(...)` → `CurrentUser` | `get_current_client` → `CurrentClient` |
+| router file | `router_ops.py` | `router_client.py` |
+| schemas | `...OpsOut` | `...ClientOut` (allow-list: internal fields are never declared) |
+Device ingest is `/api/v1/ingest/...` (device token). A token of one audience is 401 on the other.
+
+**Client data isolation (non-negotiable):** every `/client` route takes the client id only from
+`CurrentClient`, passes it to the service, and the repository filters by it **in the query**.
+Another client's resource → **404** (never 403). Every client route has a test proving client B
+cannot read or change client A's data. Client request schemas forbid extra fields.
+
 ## Feature rules
 - A feature owns its tables. Other features **never** import its `repository.py`/`models.py` or
   query its tables. They call its `service.py` or subscribe to its events (`core/events.py`).
   Database foreign keys to another feature's table are fine (integrity); joins/queries are not.
 - `repository.py` = queries only. `service.py` = business rules + transaction (services call
-  `await session.commit()` on writes). `router.py` = thin: validate, check role, call service,
-  return a schema.
-- Every route declares roles: `Depends(require_roles(*ALL_ROLES | MANAGERS | ADMINS))`
-  (`core/roles.py`). Public routes (login, refresh, health, device ingest) have a comment saying
-  why. Permissions are enforced here, never only in the frontend.
+  `await session.commit()` on writes). Routers are thin: validate, check role, call service,
+  return a schema. A feature serving one audience has one router (`router_ops.py` or
+  `router_client.py`); a feature serving both has both, each exporting `router`.
+- Every ops route declares roles: `Depends(require_roles(*ALL_ROLES | MANAGERS | ADMINS))`
+  (`core/roles.py`); every client route depends on `get_current_client`. Public routes (login,
+  signup, refresh, forgot/reset password, health, device ingest) have a comment saying why.
+  Permissions are enforced here, never only in the frontend.
+- Email is sent only by `notifications`, reacting to events. Other features publish events
+  (after commit) and never call an email/WhatsApp API. Clients get email only, never WhatsApp.
 - Models inherit `EntityMixin, Base` (UUID pk, `created_at`, `updated_at`). Enums are stored as
   strings with a CHECK constraint (`Enum(..., native_enum=False, create_constraint=True)`).
 - Business errors raise `AppError` subclasses from `core/errors.py` with a specific `code`
@@ -48,7 +73,8 @@ another feature's service).
   spec disagree: stop, ask, update the spec first, then the code.
 
 ## API conventions
-- Prefix `/api/v1`, plural nouns (`/orders`, `/orders/{id}/status`). Tag = feature name.
+- Prefix `/api/v1/ops` or `/api/v1/client`, plural nouns (`/orders`, `/orders/{id}/status`).
+  Tags: `ops-<feature>` / `client-<feature>` so the two frontends can generate separate clients.
 - Every route has `response_model`; routers pass `responses=ERROR_RESPONSES` (OpenAPI is used to
   generate the frontend's TypeScript types, keep it clean).
 - Errors: `{"error": {"code": "...", "message": "...", "details": {...}}}`. Request validation
@@ -56,6 +82,8 @@ another feature's service).
 - Lists: `params: PageParams = Depends(page_params)` (`page` ≥1, `limit` 1–100, default 20) and
   return `Page[T]` = `{items, total, page, limit}`; filters are query params.
 - PATCH bodies: only fields sent are changed (`model_dump(exclude_unset=True)`).
+- Public client endpoints that could be abused are rate-limited (`core/rate_limit.py`) → 429
+  `rate_limited` with `Retry-After`. Forgot-password and signup never reveal whether an email exists.
 - `GET /health` (no auth) checks the DB.
 
 ## Commands (Windows-friendly; no make)
@@ -66,19 +94,22 @@ uv run python tasks.py createdb           # create the dev database if missing
 uv run python tasks.py migrate            # alembic upgrade head
 uv run python tasks.py makemigration "add vehicles"   # autogenerate; always review the file
 uv run python tasks.py seed-admin --email admin@kulmax.rw --full-name "Admin"
-uv run python tasks.py dev                # API on :8000, docs at /docs
+uv run python tasks.py dev                # API on :8000, docs at /docs (or: python run.py)
 uv run python tasks.py worker             # scheduled jobs
 uv run python tasks.py test               # pytest (wipes + migrates TEST_DATABASE_URL, must end _test)
 uv run python tasks.py lint               # ruff check + format check + mypy
 uv run python tasks.py format
 ```
-Tests: real Postgres; each test runs in a rolled-back transaction. Fixtures: `client`,
-`session`, `make_user(role, ...)`, `admin`/`manager`/`staff`, `auth_headers(user)`.
+Tests: real Postgres; each test runs in a rolled-back transaction. Fixtures: `client` (HTTP),
+`session`, `make_user(role, ...)`, `admin`/`manager`/`staff`, `auth_headers(user)` (staff).
+Client-portal fixtures in `tests/features/clients/conftest.py`: `make_client(...)`,
+`client_headers(c)`, `login_client(...)`, `published` (captures events).
 
 ## How to add a feature
 1. Read `docs/specs/<feature>.md` (+ specs it depends on). Resolve open questions first.
 2. Models in `models.py` → `tasks.py makemigration` → review and edit the migration.
-3. `repository.py` (queries) → `service.py` (rules, commits, events) → `schemas.py` → `router.py`.
+3. `repository.py` (queries) → `service.py` (rules, commits, events) → `schemas.py` →
+   `router_ops.py` / `router_client.py` (register in `OPS_ROUTERS` / `CLIENT_ROUTERS` in `main.py`).
 4. Jobs in `jobs.py` with `register(scheduler)`; event handlers imported in the feature `__init__`.
 5. Tests in `tests/features/<feature>/` covering every acceptance criterion and every role.
 6. `tasks.py lint` and `tasks.py test` pass.
@@ -87,11 +118,13 @@ Tests: real Postgres; each test runs in a rolled-back transaction. Fixtures: `cl
 ## Features
 | Feature | Status |
 |---|---|
-| auth, users | implemented |
+| auth, users | implemented (`/ops`, `aud=staff`) |
+| clients | implemented (emails sent once `notifications` is built) |
+| order_messages | spec draft |
 | vehicles, sensors, readings, incidents, notifications, orders, sales, reports, dashboard | spec draft, skeleton only |
 
-Suggested build order: vehicles → sensors → readings → incidents → notifications → orders →
-sales → dashboard → reports.
+Current build order: core auth split (done) → clients (done) → vehicles → orders → order_messages → notifications (email slice) → sensors →
+readings → incidents → notifications (WhatsApp/alerts) → sales → dashboard → reports.
 
 ## Deployment target
 Hostinger VPS (Linux) running Docker Compose: reverse proxy (HTTPS) → api + frontend;
@@ -101,4 +134,4 @@ worker, db and openwa on the internal network only. OpenWA uses a dedicated SIM/
 - Docker / Docker Compose (`api`, `worker`, `db`, `openwa` with `rmyndharis/openwa`,
   `ENGINE_TYPE=baileys`, `AUTO_START_SESSIONS=true`, `./data` volume, not public). Local dev
   currently uses a locally installed PostgreSQL.
-- Email provider and OpenWA configuration (built with the `notifications` feature).
+- Email provider (dev/tests use the fake sender; `EMAIL_BACKEND=fake`) and OpenWA configuration.

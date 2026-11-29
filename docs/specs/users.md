@@ -22,10 +22,10 @@ details used for alerts (phone for WhatsApp, email). Only admins manage users.
 ## Endpoints (all admin only)
 | method | path | request | response | errors |
 |---|---|---|---|---|
-| GET | `/api/v1/users` | query: `page`, `limit`, `role`, `is_active`, `q` (name/email search) | `Page[UserRead]` | 401, 403, 422 |
-| POST | `/api/v1/users` | `UserCreate` {email, full_name, phone?, role, password (8–128)} | 201 `UserRead` | 409 `email_taken`, 422 |
-| GET | `/api/v1/users/{id}` | | `UserRead` | 404 |
-| PATCH | `/api/v1/users/{id}` | `UserUpdate` {full_name?, phone? (null clears), role?, is_active?, password?} | `UserRead` | 404, 422 `cannot_modify_self`, 422 `last_admin` |
+| GET | `/api/v1/ops/users` | query: `page`, `limit`, `role`, `is_active`, `q` (name/email search) | `Page[UserRead]` | 401, 403, 422 |
+| POST | `/api/v1/ops/users` | `UserCreate` {email, full_name, phone?, role, password (8–128)} | 201 `UserRead` | 409 `email_taken`, 422 |
+| GET | `/api/v1/ops/users/{id}` | | `UserRead` | 404 |
+| PATCH | `/api/v1/ops/users/{id}` | `UserUpdate` {full_name?, phone? (null clears), role?, is_active?, password?} | `UserRead` | 404, 422 `cannot_modify_self`, 422 `last_admin` |
 
 `UserRead` never contains the password or its hash.
 
