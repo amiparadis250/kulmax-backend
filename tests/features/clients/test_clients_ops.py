@@ -65,8 +65,8 @@ async def test_unknown_client_returns_404(client: AsyncClient, staff: User) -> N
     assert response.status_code == 404
 
 
-@pytest.mark.parametrize("role", [Role.ADMIN, Role.MANAGER])
-async def test_managers_and_admins_deactivate_and_reactivate(
+@pytest.mark.parametrize("role", [Role.ADMIN])
+async def test_admin_deactivates_and_reactivates(
     client: AsyncClient, make_user: MakeUser, make_client: MakeClient, role: Role
 ) -> None:
     headers = auth_headers(await make_user(role))
@@ -99,12 +99,15 @@ async def test_managers_and_admins_deactivate_and_reactivate(
     await login_client(client, target.email)
 
 
-async def test_staff_role_cannot_deactivate(
-    client: AsyncClient, staff: User, make_client: MakeClient
+@pytest.mark.parametrize("role", [Role.STAFF, Role.ACCOUNTANT])
+async def test_staff_and_accountant_cannot_deactivate_or_reactivate(
+    client: AsyncClient, make_user: MakeUser, make_client: MakeClient, role: Role
 ) -> None:
+    headers = auth_headers(await make_user(role))
     target = await make_client()
-    response = await client.post(f"{OPS}/{target.id}/deactivate", headers=auth_headers(staff))
-    assert response.status_code == 403
+    for action in ("deactivate", "reactivate"):
+        response = await client.post(f"{OPS}/{target.id}/{action}", headers=headers)
+        assert response.status_code == 403
 
 
 async def test_client_token_is_refused_on_ops_client_routes(

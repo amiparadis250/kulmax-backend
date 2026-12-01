@@ -44,12 +44,12 @@ to issue references without duplicates under concurrency.
 ## Status flow
 | from → to | who | requirements |
 |---|---|---|
-| pending → confirmed | staff (all roles) | `collection_date` set |
-| pending → rejected | staff (all roles) | `rejection_reason` (1–1000 chars) |
-| pending → cancelled | client (own order) or staff | reason optional |
-| confirmed → dispatched | staff (all roles) | `vehicle_id` (active vehicle), `driver_name`, `driver_phone` |
-| confirmed → cancelled | staff only | reason optional |
-| dispatched → delivered | staff (all roles) | |
+| pending → confirmed | staff (OPERATIONS) | `collection_date` set |
+| pending → rejected | staff (OPERATIONS) | `rejection_reason` (1–1000 chars) |
+| pending → cancelled | client (own order) or staff (OPERATIONS) | reason optional |
+| confirmed → dispatched | staff (OPERATIONS) | `vehicle_id` (active vehicle), `driver_name`, `driver_phone` |
+| confirmed → cancelled | staff only (OPERATIONS) | reason optional |
+| dispatched → delivered | staff (OPERATIONS) | |
 Any other transition, or a client attempting a staff-only one → 422 `invalid_status_transition`
 with `details: {from, to, allowed}`. `delivered`, `rejected`, `cancelled` are final.
 
@@ -70,7 +70,10 @@ rejection_reason, cancellation_reason, status timestamps, created_at, and — on
 `dispatched` or `delivered` — `vehicle_plate`, `driver_name`, `driver_phone` (null otherwise).
 Never: internal_notes, created_by_staff_id, vehicle_id.
 
-## Endpoints: operations (`/api/v1/ops/orders`, tag `ops-orders`, all staff roles)
+## Endpoints: operations (`/api/v1/ops/orders`, tag `ops-orders`)
+Roles per ADR 0007/0009 (`core/roles.py`): ALL_ROLES = admin, staff, accountant; OPERATIONS = admin, staff; FINANCE = admin, accountant; MANAGERS = admin; ADMINS = admin.
+GET routes: ALL_ROLES (the accountant reads orders). POST, PATCH and `/status`: OPERATIONS
+(accountant → 403).
 | method | path | request | response | errors |
 |---|---|---|---|---|
 | GET | `/ops/orders` | page, limit, `status` (multi), `service_type`, `source`, `client_id`, `vehicle_id`, `from`, `to`, `q` (reference, contact, company) | `Page[OrderOpsListOut]` incl. `unread_messages` (staff side) | |
@@ -101,7 +104,7 @@ Never: internal_notes, created_by_staff_id, vehicle_id.
 
 ## Events published / consumed
 - `order.created` {order_id, reference, source, client_id} → notifications: staff dashboard
-  feed entry + email to managers/admins; email to the client when source = client_portal.
+  feed entry + email to admins; email to the client when source = client_portal.
 - `order.status_changed` {order_id, reference, client_id, old_status, new_status, actor_type
   (`client` | `staff`), actor_id, reason} → notifications: client email per status.
 - Consumes none.
@@ -125,6 +128,7 @@ None.
 - [ ] `order.created` and `order.status_changed` published with old/new status and actor
 - [ ] Staff list filters (client_id, source, status, ...) and unread counts work
 - [ ] Client token → 401 on `/ops/orders`; staff token → 401 on `/client/orders`
+- [ ] Accountant lists and views orders; 403 on create, edit and every status change
 
 ## Open questions
 - Are orders editable by staff after dispatch (e.g. to fix a typo)? Draft: only internal_notes.

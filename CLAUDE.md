@@ -58,9 +58,11 @@ cannot read or change client A's data. Client request schemas forbid extra field
   `await session.commit()` on writes). Routers are thin: validate, check role, call service,
   return a schema. A feature serving one audience has one router (`router_ops.py` or
   `router_client.py`); a feature serving both has both, each exporting `router`.
-- Every ops route declares roles: `Depends(require_roles(*ALL_ROLES | MANAGERS | ADMINS))`
-  (`core/roles.py`); every client route depends on `get_current_client`. Public routes (login,
-  signup, refresh, forgot/reset password, health, device ingest) have a comment saying why.
+- Every ops route declares roles: `Depends(require_roles(*ALL_ROLES | OPERATIONS | FINANCE |
+  MANAGERS | ADMINS))` (`core/roles.py`). Three roles (ADR 0009): `admin` (runs the business;
+  `MANAGERS` = admin), `staff` (= dispatcher), `accountant`. Permission table: ADR 0007 as
+  amended by 0009 (no manager or owner role).
+  Every client route depends on `get_current_client`. Public routes (login, signup, refresh, forgot/reset password, health, device ingest) have a comment saying why.
   Permissions are enforced here, never only in the frontend.
 - Email is sent only by `notifications`, reacting to events. Other features publish events
   (after commit) and never call an email/WhatsApp API. Clients get email only, never WhatsApp.
@@ -101,7 +103,7 @@ uv run python tasks.py lint               # ruff check + format check + mypy
 uv run python tasks.py format
 ```
 Tests: real Postgres; each test runs in a rolled-back transaction. Fixtures: `client` (HTTP),
-`session`, `make_user(role, ...)`, `admin`/`manager`/`staff`, `auth_headers(user)` (staff).
+`session`, `make_user(role, ...)`, `admin`/`staff`/`accountant`, `auth_headers(user)` (staff).
 Client-portal fixtures in `tests/features/clients/conftest.py`: `make_client(...)`,
 `client_headers(c)`, `login_client(...)`, `published` (captures events).
 

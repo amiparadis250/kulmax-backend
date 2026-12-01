@@ -125,10 +125,10 @@ async def admin(make_user: MakeUser) -> User:
 
 
 @pytest.fixture
-async def manager(make_user: MakeUser) -> User:
-    return await make_user(Role.MANAGER, full_name="Max Manager")
+async def staff(make_user: MakeUser) -> User:
+    return await make_user(Role.STAFF, full_name="Sam Staff")
 
 
 @pytest.fixture
-async def staff(make_user: MakeUser) -> User:
-    return await make_user(Role.STAFF, full_name="Sam Staff")
+async def accountant(make_user: MakeUser) -> User:
+    return await make_user(Role.ACCOUNTANT, full_name="Amina Accountant")

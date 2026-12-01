@@ -23,7 +23,7 @@ references an order (no FK, no field).
 | created_at, updated_at | timestamptz | |
 Index on `sale_date`, `vehicle_id`.
 
-## Endpoints (all roles)
+## Endpoints (admin, accountant; staff → 403, ADR 0007/0009)
 | method | path | request | response | errors |
 |---|---|---|---|---|
 | GET | `/api/v1/ops/sales` | page, limit, `from`, `to` (sale_date), `vehicle_id`, `payment_method` | `Page[SaleRead]` + `total_amount` for the filter | |
@@ -44,7 +44,7 @@ None.
 None.
 
 ## Acceptance criteria
-- [ ] Any role records a sale; `recorded_by` is the caller
+- [ ] Admin and accountant record and list sales; `recorded_by` is the caller; staff → 403
 - [ ] Amount ≤ 0 or non-numeric → 422; amount round-trips exactly (no float error)
 - [ ] Future sale_date → 422
 - [ ] Sale schema has no order reference

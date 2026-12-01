@@ -40,7 +40,7 @@ None.
 - [x] Valid login returns both tokens, `expires_in` = access lifetime, sets `last_login_at`
 - [x] Login email is case-insensitive
 - [x] Wrong password / unknown email / inactive user → identical 401 `invalid_credentials`
-- [x] `/me` works for admin, manager and staff
+- [x] `/me` works for admin, staff and accountant
 - [x] `/me` without token → 401 with `WWW-Authenticate: Bearer`
 - [x] Refresh token used as access token → 401 `invalid_token`
 - [x] Expired access token → 401 `token_expired`; garbage / wrong-secret token → 401 `invalid_token`

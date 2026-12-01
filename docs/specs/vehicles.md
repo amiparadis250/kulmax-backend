@@ -36,8 +36,9 @@ CHECK: `min_temp_c < max_temp_c` when both set.
 | POST | `/api/v1/ops/vehicles` | admin | {plate, type, min_temp_c?, max_temp_c?, in_service?} | 201 `VehicleRead` | 409 `plate_taken`, 422 `invalid_limits` |
 | GET | `/api/v1/ops/vehicles/{id}` | all | | `VehicleRead` | 404 |
 | PATCH | `/api/v1/ops/vehicles/{id}` | admin | {plate?, type?, in_service?, is_active?} | `VehicleRead` | 404, 409, 422 |
-| PUT | `/api/v1/ops/vehicles/{id}/temperature-limits` | all | {min_temp_c, max_temp_c} | `VehicleRead` | 404, 422 `invalid_limits`, 422 `not_cold_chain` |
-| GET | `/api/v1/ops/vehicles/{id}/temperature-limits/history` | all | page, limit | `Page[LimitChangeRead]` (newest first, with changed_by name) | 404 |
+| PUT | `/api/v1/ops/vehicles/{id}/temperature-limits` | admin | {min_temp_c, max_temp_c} | `VehicleRead` | 404, 422 `invalid_limits`, 422 `not_cold_chain` |
+| PUT | `/api/v1/ops/vehicles/{id}/in-service` | admin, staff | {in_service} | `VehicleRead` | 404 |
+| GET | `/api/v1/ops/vehicles/{id}/temperature-limits/history` | admin, staff | page, limit | `Page[LimitChangeRead]` (newest first, with changed_by name) | 404 |
 
 ## Business rules
 1. Plate is unique after normalisation (`rad 123 a` == `RAD123A`).
@@ -67,15 +68,17 @@ None.
 - [ ] Admin creates cold-chain vehicle with limits; initial audit row written
 - [ ] Creating a cold-chain vehicle without limits → 422
 - [ ] Duplicate plate (after normalisation) → 409 `plate_taken`
-- [ ] Any role can set limits; audit row has user, old and new values, timestamp
+- [ ] Admin can set limits (staff, accountant → 403); audit row has user, old and new values, timestamp
 - [ ] min ≥ max → 422 `invalid_limits`; limits on `other` vehicle → 422 `not_cold_chain`
 - [ ] Same values again → no new audit row
 - [ ] PATCH cannot change limits
-- [ ] Manager/staff get 403 on create and PATCH; all roles can list and read
+- [ ] Staff and accountant get 403 on create and PATCH; all roles can list and read
+- [ ] Admin and staff park / return a truck via `/in-service`; accountant → 403
+- [ ] Accountant → 403 on limit history
 - [ ] List filters by type, in_service, is_active, plate search; paginated
 - [ ] Limit history newest first, paginated
 
 ## Open questions
 - Extra vehicle fields needed (name, make/model, capacity, default driver)? Not included.
-- Who may toggle `in_service` (e.g. staff when a truck is parked for maintenance)? Draft: admin only.
+- ~~Who may toggle `in_service`?~~ Decided (ADR 0007): admin and staff via `/in-service`.
 - Allowed temperature range sanity bounds (e.g. −40 °C to +40 °C)?

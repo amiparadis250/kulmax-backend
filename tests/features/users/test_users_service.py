@@ -17,32 +17,32 @@ def _actor(user: User) -> CurrentUser:
 
 
 async def test_last_active_admin_cannot_be_demoted(
-    session: AsyncSession, admin: User, manager: User
+    session: AsyncSession, admin: User, staff: User
 ) -> None:
     with pytest.raises(BusinessRuleError) as exc_info:
         await service.update_user(
-            session, admin.id, UserUpdate(role=Role.STAFF), actor=_actor(manager)
+            session, admin.id, UserUpdate(role=Role.STAFF), actor=_actor(staff)
         )
     assert exc_info.value.code == "last_admin"
 
 
 async def test_last_active_admin_cannot_be_deactivated(
-    session: AsyncSession, admin: User, manager: User
+    session: AsyncSession, admin: User, staff: User
 ) -> None:
     with pytest.raises(BusinessRuleError) as exc_info:
         await service.update_user(
-            session, admin.id, UserUpdate(is_active=False), actor=_actor(manager)
+            session, admin.id, UserUpdate(is_active=False), actor=_actor(staff)
         )
     assert exc_info.value.code == "last_admin"
 
 
 async def test_inactive_admins_do_not_count_as_remaining(
-    session: AsyncSession, admin: User, manager: User, make_user: MakeUser
+    session: AsyncSession, admin: User, staff: User, make_user: MakeUser
 ) -> None:
     await make_user(Role.ADMIN, is_active=False)
     with pytest.raises(BusinessRuleError):
         await service.update_user(
-            session, admin.id, UserUpdate(is_active=False), actor=_actor(manager)
+            session, admin.id, UserUpdate(is_active=False), actor=_actor(staff)
         )
 
 

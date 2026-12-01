@@ -2,7 +2,7 @@
 Status: implemented
 
 ## Purpose
-Kulmax employees who can log in, their role (`admin`, `manager`, `staff`), and the contact
+Kulmax employees who can log in, their role (`admin`, `staff` = dispatcher, `accountant`; ADR 0007, 0009), and the contact
 details used for alerts (phone for WhatsApp, email). Only admins manage users.
 
 ## Data model
@@ -13,7 +13,7 @@ details used for alerts (phone for WhatsApp, email). Only admins manage users.
 | email | varchar(254) | unique, stored lower-cased |
 | full_name | varchar(120) | not null, trimmed |
 | phone | varchar(20) | nullable; 9–15 digits, optional leading `+`; spaces/dashes stripped |
-| role | varchar(20) | `admin` \| `manager` \| `staff` (CHECK) |
+| role | varchar(20) | `admin` \| `staff` \| `accountant` (CHECK; ADR 0009, migration 0006) |
 | password_hash | varchar(255) | argon2 |
 | is_active | bool | default true |
 | last_login_at | timestamptz | nullable |
@@ -42,7 +42,7 @@ details used for alerts (phone for WhatsApp, email). Only admins manage users.
 - `get_user(session, id) -> User` (404 if missing), `get_active_user(session, id) -> User | None`
 - `authenticate(session, email, password) -> User | None` (used by `auth`)
 - `list_users(...)`, `create_user(...)`, `update_user(...)`, `seed_admin(...)`
-- Later, for `notifications`: a function returning active managers/admins with phone/email.
+- Later, for `notifications`: a function returning active admins with phone/email.
 
 ## Events published / consumed
 None.
@@ -61,7 +61,8 @@ None. CLI: `uv run python tasks.py seed-admin --email ... --full-name ...` (pass
 - [x] Admin can reset a password and the user can log in with it
 - [x] Admin cannot deactivate self or change own role
 - [x] Last active admin cannot be demoted or deactivated (inactive admins don't count)
-- [x] Manager and staff get 403 on every users endpoint; no token → 401
+- [x] Staff and accountant get 403 on every users endpoint; no token → 401
+- [x] Admin creates an accountant and changes a user's role to accountant
 - [x] Deactivated user's token is rejected
 - [x] `seed-admin` creates an admin once and is idempotent; never changes an existing user
 

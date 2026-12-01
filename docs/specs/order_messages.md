@@ -29,7 +29,9 @@ orders only (another client's order → 404):
 | POST | `.../messages` | {body} | 201 `MessageClientOut` | 404, 422 `thread_closed`, 429 |
 | POST | `.../messages/read` | | 204 (marks all staff messages read by client) | 404 |
 
-Staff (`/api/v1/ops/orders/{order_id}/messages`, tag `ops-orders`), all staff roles:
+Staff (`/api/v1/ops/orders/{order_id}/messages`, tag `ops-orders`): GET for ALL_ROLES;
+POST and `/read` for OPERATIONS (the accountant reads threads but cannot post or mark read → 403).
+Roles per ADR 0007/0009 (`core/roles.py`): ALL_ROLES = admin, staff, accountant; OPERATIONS = admin, staff; FINANCE = admin, accountant; MANAGERS = admin; ADMINS = admin.
 | method | path | request | response | errors |
 |---|---|---|---|---|
 | GET | `.../messages` | page, limit | `Page[MessageOpsOut]` | 404 |
@@ -72,6 +74,7 @@ None.
 - [ ] Client B gets 404 on list / post / read of client A's thread
 - [ ] Body empty or > 2000 chars → 422
 - [ ] No edit/delete routes exist (405/404)
+- [ ] Accountant reads a thread; posting or marking read → 403
 - [ ] Rejected or cancelled order: POST → 422 `thread_closed` for both sides; GET still works
 - [ ] Staff post on an order without client → 422 `no_client_account`
 - [ ] Unread counts correct on both sides in order lists; mark-read resets the right side only

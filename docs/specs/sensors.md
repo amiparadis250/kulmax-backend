@@ -34,12 +34,12 @@ At most one open period per sensor (partial unique index on sensor_id where ende
 ## Endpoints
 | method | path | roles | request | response | errors |
 |---|---|---|---|---|---|
-| GET | `/api/v1/ops/sensors` | all | page, limit, `vehicle_id`, `is_active` | `Page[SensorRead]` (incl. `online` flag) | |
+| GET | `/api/v1/ops/sensors` | admin, staff | page, limit, `vehicle_id`, `is_active` | `Page[SensorRead]` (incl. `online` flag) | |
 | POST | `/api/v1/ops/sensors` | admin | {device_id, vehicle_id?, offline_after_minutes?} | 201 `SensorCreated` (includes `device_token`, shown once) | 409 `device_id_taken`, 404 vehicle |
-| GET | `/api/v1/ops/sensors/{id}` | all | | `SensorRead` | 404 |
+| GET | `/api/v1/ops/sensors/{id}` | admin, staff | | `SensorRead` | 404 |
 | PATCH | `/api/v1/ops/sensors/{id}` | admin | {vehicle_id? (null = unassign), offline_after_minutes?, is_active?} | `SensorRead` | 404, 422 |
 | POST | `/api/v1/ops/sensors/{id}/rotate-token` | admin | | `SensorTokenRead` {device_token} (shown once) | 404 |
-| GET | `/api/v1/ops/sensors/{id}/offline-periods` | all | page, limit, from, to | `Page[OfflinePeriodRead]` | 404 |
+| GET | `/api/v1/ops/sensors/{id}/offline-periods` | admin, staff | page, limit, from, to | `Page[OfflinePeriodRead]` | 404 |
 
 ## Business rules
 1. Device tokens: 32+ random bytes (URL-safe), shown only on create/rotate, stored as SHA-256
@@ -83,7 +83,7 @@ At most one open period per sensor (partial unique index on sensor_id where ende
 - [ ] Second check run while still offline does not open another period
 - [ ] Vehicle not in service / inactive / not cold-chain → never detected offline
 - [ ] Next reading closes the period with correct duration and publishes `sensor.back_online`
-- [ ] Manager/staff get 403 on create/patch/rotate
+- [ ] Staff and accountant get 403 on create/patch/rotate; accountant → 403 on every sensor read
 
 ## Open questions
 - GSM gateway model: one token per sensor, or one gateway serving several sensors (token per gateway)?

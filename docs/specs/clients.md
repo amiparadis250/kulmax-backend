@@ -4,7 +4,7 @@ Status: implemented (emails pending: events are published, `notifications` will 
 ## Purpose
 Accounts for Kulmax customers (individuals and businesses) who use the client portal to sign
 up, create shipment requests (orders), follow them and message Kulmax. One login per client;
-a business is a client with a company name. Staff can list, view and (manager/admin)
+a business is a client with a company name. Staff can list, view and (admin)
 deactivate clients. See ADR 0006.
 
 ## Data model
@@ -73,8 +73,8 @@ created_at. Never password_hash, never token data.
 |---|---|---|---|---|---|
 | GET | `/ops/clients` | all staff | page, limit, `q` (name, company, email, phone), `type`, `is_active`, `email_verified` | `Page[ClientOpsOut]` | |
 | GET | `/ops/clients/{id}` | all staff | | `ClientDetailOpsOut` (profile + order counts by status + 20 most recent orders, via `orders.service`) | 404 |
-| POST | `/ops/clients/{id}/deactivate` | admin, manager | | `ClientOpsOut` | 403, 404, 409 `already_inactive` |
-| POST | `/ops/clients/{id}/reactivate` | admin, manager | | `ClientOpsOut` | 403, 404, 409 `already_active` |
+| POST | `/ops/clients/{id}/deactivate` | admin | | `ClientOpsOut` | 403, 404, 409 `already_inactive` |
+| POST | `/ops/clients/{id}/reactivate` | admin | | `ClientOpsOut` | 403, 404, 409 `already_active` |
 
 Clients cannot reach any `/ops` route (client token → 401).
 
@@ -144,7 +144,7 @@ Tokens travel only in-process to build the email link; they are never logged.
 - [x] Client token → 401 on every `/ops` route; staff token → 401 on every `/client` route (re-checked as new client routes are added)
 - [x] Staff (all roles) list/search/filter clients and view one
 - [ ] Client detail includes their orders (with the `orders` feature)
-- [x] Deactivate/reactivate: manager and admin only (staff → 403); deactivated client cannot log in or refresh
+- [x] Deactivate/reactivate: admin only (staff → 403); deactivated client cannot log in or refresh
 - [x] Rate limits return 429 with Retry-After after the limit
 - [x] `/me` never returns password_hash or token data
 

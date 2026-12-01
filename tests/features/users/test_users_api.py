@@ -31,7 +31,7 @@ async def test_requests_without_token_get_401_with_error_shape(client: AsyncClie
     }
 
 
-@pytest.mark.parametrize("role", [Role.MANAGER, Role.STAFF])
+@pytest.mark.parametrize("role", [Role.STAFF, Role.ACCOUNTANT])
 async def test_non_admins_cannot_manage_users(
     client: AsyncClient, make_user: MakeUser, admin: User, role: Role
 ) -> None:
@@ -116,7 +116,7 @@ async def test_list_paginates_and_filters(
 ) -> None:
     await make_user(Role.STAFF, full_name="Alice Staff")
     await make_user(Role.STAFF, full_name="Bob Staff", is_active=False)
-    await make_user(Role.MANAGER, full_name="Carol Manager")
+    await make_user(Role.ACCOUNTANT, full_name="Carol Accountant")
     headers = auth_headers(admin)
 
     everyone = (await client.get("/api/v1/ops/users?limit=2&page=1", headers=headers)).json()
@@ -138,7 +138,7 @@ async def test_list_paginates_and_filters(
     assert [u["full_name"] for u in active_staff["items"]] == ["Alice Staff"]
 
     search = (await client.get("/api/v1/ops/users?q=carol", headers=headers)).json()
-    assert [u["full_name"] for u in search["items"]] == ["Carol Manager"]
+    assert [u["full_name"] for u in search["items"]] == ["Carol Accountant"]
 
 
 async def test_list_rejects_limit_over_100(client: AsyncClient, admin: User) -> None:
@@ -156,14 +156,14 @@ async def test_admin_updates_user_fields(
 
     response = await client.patch(
         f"/api/v1/ops/users/{user.id}",
-        json={"full_name": "New Name", "role": "manager", "phone": None},
+        json={"full_name": "New Name", "role": "accountant", "phone": None},
         headers=auth_headers(admin),
     )
 
     assert response.status_code == 200
     body = response.json()
     assert body["full_name"] == "New Name"
-    assert body["role"] == "manager"
+    assert body["role"] == "accountant"
     assert body["phone"] is None
 
 
@@ -210,7 +210,7 @@ async def test_admin_can_demote_another_admin_when_one_remains(
 ) -> None:
     other_admin = await make_user(Role.ADMIN)
     response = await client.patch(
-        f"/api/v1/ops/users/{other_admin.id}", json={"role": "manager"}, headers=auth_headers(admin)
+        f"/api/v1/ops/users/{other_admin.id}", json={"role": "staff"}, headers=auth_headers(admin)
     )
     assert response.status_code == 200
 
@@ -225,3 +225,36 @@ async def test_deactivated_user_token_is_rejected(
 
     response = await client.get("/api/v1/ops/auth/me", headers=staff_headers)
     assert response.status_code == 401
+
+
+async def test_admin_creates_and_promotes_an_accountant(
+    client: AsyncClient, admin: User, staff: User
+) -> None:
+    created = await client.post(
+        "/api/v1/ops/users", json=_new_user(role="accountant"), headers=auth_headers(admin)
+    )
+    assert created.status_code == 201
+    assert created.json()["role"] == "accountant"
+
+    promoted = await client.patch(
+        f"/api/v1/ops/users/{staff.id}", json={"role": "accountant"}, headers=auth_headers(admin)
+    )
+    assert promoted.status_code == 200
+    assert promoted.json()["role"] == "accountant"
+
+
+async def test_accountant_signs_in_and_reads_own_profile(
+    client: AsyncClient, accountant: User
+) -> None:
+    me = await client.get("/api/v1/ops/auth/me", headers=auth_headers(accountant))
+    assert me.status_code == 200
+    assert me.json()["role"] == "accountant"
+
+
+@pytest.mark.parametrize("role", ["manager", "owner"])
+async def test_removed_roles_are_rejected(client: AsyncClient, admin: User, role: str) -> None:
+    # ADR 0009: only admin, staff and accountant exist.
+    created = await client.post(
+        "/api/v1/ops/users", json=_new_user(role=role), headers=auth_headers(admin)
+    )
+    assert created.status_code == 422

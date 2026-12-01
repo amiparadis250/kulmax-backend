@@ -54,9 +54,9 @@ Implementations: `OpenWANotifier` (httpx), `EmailNotifier` (httpx), `DashboardNo
 ## Endpoints (staff only; clients have no notification endpoints, they get email)
 | method | path | roles | request | response |
 |---|---|---|---|---|
-| GET | `/api/v1/ops/notifications/feed` | all staff | page, limit, `unread` | `Page[DashboardNotificationRead]` |
+| GET | `/api/v1/ops/notifications/feed` | all staff (entries filtered by role: incident entries only for admin, staff; ADR 0007/0008) | page, limit, `unread` | `Page[DashboardNotificationRead]` |
 | POST | `/api/v1/ops/notifications/feed/{id}/read` | all staff | | `DashboardNotificationRead` |
-| GET | `/api/v1/ops/notifications/log` | admin, manager | page, limit, incident_id, order_id, channel, status, from, to | `Page[NotificationLogRead]` |
+| GET | `/api/v1/ops/notifications/log` | admin | page, limit, incident_id, order_id, channel, status, from, to | `Page[NotificationLogRead]` |
 | GET/PUT | `/api/v1/ops/notifications/settings` | admin | settings body | `NotificationSettingsRead` |
 | GET/POST/PATCH | `/api/v1/ops/notifications/contacts[/{id}]` | admin | contact body | `NotificationContactRead` |
 | GET | `/api/v1/ops/notifications/whatsapp/status` | admin | | {connected, checked_at} |
@@ -73,7 +73,7 @@ links built from `CLIENT_PORTAL_URL`. Every email is logged in `notifications`.
 | `client.password_reset_requested` | client | `reset_password` (sensitive) |
 | `client.signup_existing_email` | existing client | `account_exists` |
 | `order.created`, source = client_portal | client | `order_received` ("We received your request ORD-…") |
-| `order.created` (any source) | all active managers/admins with email | `staff_new_order` + staff dashboard feed entry |
+| `order.created` (any source) | all active admins with email | `staff_new_order` + staff dashboard feed entry |
 | `order.status_changed` → confirmed | client | `order_confirmed` (with collection date) |
 | → rejected | client | `order_rejected` (with reason) |
 | → dispatched | client | `order_dispatched` (truck plate, driver name and phone) |
@@ -91,7 +91,7 @@ them (every 15 s, up to 3 attempts, then `failed`). Config: `EMAIL_BACKEND` (`fa
 development and tests) stores messages in memory / logs them instead of sending.
 
 ## Business rules
-1. Recipients: active users with role manager or admin who have a phone (WhatsApp) / email,
+1. Recipients: active users with role admin who have a phone (WhatsApp) / email,
    plus active `notification_contacts` (if that table is confirmed).
 2. `high` / `low` opened → WhatsApp + email + dashboard.
 3. `offline` opened → email + dashboard only (no WhatsApp). All offline incidents from one check
@@ -127,13 +127,13 @@ Client emails (built first):
 - [ ] Walk-in orders (no client_id) send no client email
 - [ ] No client email ever contains internal_notes; dispatched email contains plate and driver
 - [ ] Verify/reset bodies are redacted in the log after sending
-- [ ] New order → staff dashboard entry + email to active managers/admins
+- [ ] New order → staff dashboard entry + email to active admins
 - [ ] Client message → staff dashboard entry only; staff message → client email
 - [ ] `send_email_queue` sends queued emails, retries failures up to 3 times, logs status and error
 - [ ] No client notification ever goes to WhatsApp
 
 Staff alerts (built with incidents):
-- [ ] High/low incident → WhatsApp + email + dashboard entries for each manager/admin with contact
+- [ ] High/low incident → WhatsApp + email + dashboard entries for each admin with contact
 - [ ] Offline incident → email + dashboard only, never WhatsApp
 - [ ] 3 offline sensors in one check → one grouped message per recipient per channel
 - [ ] Inactive users and staff are not recipients; users without phone get no WhatsApp

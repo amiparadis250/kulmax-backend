@@ -31,6 +31,10 @@ None.
 2. A tile can show `normal` while an incident is still open (incidents stay open until resolved).
 3. Today = current date in Africa/Kigali.
 4. Must stay fast: a handful of aggregate queries, no per-vehicle N+1 loops.
+5. Content follows the caller's role (ADR 0007): `vehicles` and `active_incidents` only for
+   admin, staff; `recent_sales` and `sales_today_total` only for admin,
+   accountant. Sections a role may not see are returned as `null`.
+   The admin gets every section (ADR 0009).
 
 ## Events published / consumed
 None.

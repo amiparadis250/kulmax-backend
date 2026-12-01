@@ -32,11 +32,11 @@ incident per sensor and type.
 ## Endpoints
 | method | path | roles | request | response | errors |
 |---|---|---|---|---|---|
-| GET | `/api/v1/ops/incidents` | all | page, limit, `status` (multi), `type`, `vehicle_id`, `from`, `to` | `Page[IncidentRead]` newest first | |
-| GET | `/api/v1/ops/incidents/active` | all | | `list[IncidentRead]` (open + acknowledged) | |
-| GET | `/api/v1/ops/incidents/{id}` | all | | `IncidentDetail` (incl. user names, readings) | 404 |
-| POST | `/api/v1/ops/incidents/{id}/acknowledge` | all | | `IncidentRead` | 404, 422 `invalid_status_transition` |
-| POST | `/api/v1/ops/incidents/{id}/resolve` | admin, manager | {resolution_note (1–2000 chars, required)} | `IncidentRead` | 403, 404, 422 |
+| GET | `/api/v1/ops/incidents` | admin, staff | page, limit, `status` (multi), `type`, `vehicle_id`, `from`, `to` | `Page[IncidentRead]` newest first | |
+| GET | `/api/v1/ops/incidents/active` | admin, staff | | `list[IncidentRead]` (open + acknowledged) | |
+| GET | `/api/v1/ops/incidents/{id}` | admin, staff | | `IncidentDetail` (incl. user names, readings) | 404 |
+| POST | `/api/v1/ops/incidents/{id}/acknowledge` | admin, staff | | `IncidentRead` | 404, 422 `invalid_status_transition` |
+| POST | `/api/v1/ops/incidents/{id}/resolve` | admin | {resolution_note (1–2000 chars, required)} | `IncidentRead` | 403, 404, 422 |
 
 ## Business rules
 Evaluation applies only to sensors on **active, cold_chain, in_service** vehicles.
@@ -51,7 +51,8 @@ Evaluation applies only to sensors on **active, cold_chain, in_service** vehicle
    `invalid_status_transition`. Resolving requires a non-empty note.
 6. Return to normal (or back online) does **not** close the incident: it stays open until a
    person resolves it. The vehicle tile shows "normal" based on the latest reading.
-7. Only admin/manager can resolve; all roles can acknowledge.
+7. Only admin can resolve; admin and staff can acknowledge. The accountant has
+   no access to incidents (ADR 0007).
 8. Uses vehicle limits at evaluation time and stores them on the incident.
 
 ## Events published / consumed
@@ -74,13 +75,13 @@ None (reminders belong to `notifications`).
 - [ ] Readings back to normal leave the incident open
 - [ ] No incidents for vehicles that are inactive, not in service, or not cold-chain
 - [ ] Offline event opens one offline incident per sensor; repeat event does not duplicate
-- [ ] Acknowledge: open → acknowledged (all roles); twice → 422
+- [ ] Acknowledge: open → acknowledged (admin, staff); twice → 422; accountant → 403 on every incident route; staff → 403 on resolve (ADR 0009)
 - [ ] Resolve without note → 422; staff → 403; resolve from acknowledged works
 - [ ] open → resolved directly → 422 (per lifecycle; see open question)
 - [ ] Late (out-of-order) readings use measured_at order for the blip filter
 
 ## Open questions
-- May a manager resolve directly from `open` (skip acknowledge)? Draft: no.
+- May an admin resolve directly from `open` (skip acknowledge)? Draft: no.
 - Should offline incidents auto-resolve when the sensor comes back? Draft: no (same as temperature).
 - Late buffered readings arriving hours later: still open incidents for past excursions, or only
   record them? Draft: open, with `opened_at` = now and readings showing the real time.
