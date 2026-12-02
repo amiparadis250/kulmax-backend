@@ -1,4 +1,4 @@
-"""Sensors, device tokens and offline periods.
+"""Sensors (one per truck), device tokens, "last seen" and offline periods.
 
-Status: not implemented yet. See docs/specs/sensors.md.
+Public interface: `app.features.sensors.service`. See docs/specs/sensors.md.
 """

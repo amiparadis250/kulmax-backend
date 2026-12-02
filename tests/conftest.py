@@ -6,6 +6,12 @@
   only release a savepoint, so tests never see each other's data.
 """
 
+import os
+
+# Before any `app` import: tests never run with development-only behaviour (e.g. the dev email
+# printer, which would print tokens). Database URLs still come from .env.
+os.environ["APP_ENV"] = "test"
+
 import asyncio
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -19,7 +25,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.core.config import get_settings
-from app.core.db import get_session
+from app.core.db import get_session, override_handler_session
 from app.core.roles import Role
 from app.core.security import create_token
 from app.features.users import service as users_service
@@ -62,9 +68,11 @@ async def session() -> AsyncIterator[AsyncSession]:
         db_session = AsyncSession(
             bind=conn, join_transaction_mode="create_savepoint", expire_on_commit=False
         )
+        override_handler_session(db_session)  # event handlers write inside this test too
         try:
             yield db_session
         finally:
+            override_handler_session(None)
             await db_session.close()
             await transaction.rollback()
     await engine.dispose()
@@ -132,3 +140,7 @@ async def staff(make_user: MakeUser) -> User:
 @pytest.fixture
 async def accountant(make_user: MakeUser) -> User:
     return await make_user(Role.ACCOUNTANT, full_name="Amina Accountant")
+
+
+# Client fixtures are shared by every feature that has client routes (orders, messages, ...).
+from tests.features.clients.conftest import make_client  # noqa: E402, F401

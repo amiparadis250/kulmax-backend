@@ -12,6 +12,8 @@ Tasks:
   migrate     alembic upgrade head
   makemigration "message"   alembic revision --autogenerate
   seed-admin  create the first admin user (see --help)
+  seed-demo   development only: demo staff per role + demo clients (SEED_DEMO_PASSWORD)
+  simulate-gateway  development only: drive demo trucks, post gateway readings (see --help)
 """
 
 import subprocess
@@ -33,6 +35,8 @@ TASKS: dict[str, list[list[str]]] = {
     "migrate": [[PY, "-m", "alembic", "upgrade", "head"]],
     "makemigration": [[PY, "-m", "alembic", "revision", "--autogenerate", "-m"]],
     "seed-admin": [[PY, "-m", "app.features.users.cli", "seed-admin"]],
+    "seed-demo": [[PY, "-m", "app.features.users.cli", "seed-demo"]],
+    "simulate-gateway": [[PY, "scripts/simulate_gateway.py"]],
 }
 
 

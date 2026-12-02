@@ -1,6 +1,21 @@
 # Incidents
 Status: draft
 
+## Phase 4 contract (2026-12-02), pending "go": overrides the sections below where they differ
+- **Limits come from the order the truck is carrying** (owner decision 2026-11-30): the
+  `dispatched` order whose `vehicle_id` is this truck. No carried cold-chain order → no
+  high/low evaluation (an empty truck can be any temperature). Offline incidents do not need an order.
+- Incident gains `order_id` (fk orders, nullable), `lat`, `lng` (truck's last position when it
+  opened). `IncidentRead` = frontend shape (`vehicle_plate`, `order_id`, `order_reference`,
+  `acknowledged_by_name`, `resolved_by_name`, `limit_min_c`, `limit_max_c`, …) + `lat`, `lng`.
+- Blip filter: 2 consecutive out-of-limit readings (same direction). One unresolved incident per
+  sensor and type. Stays open until a person resolves it (resolve needs a note; acknowledge first).
+- Acknowledge: admin, dispatcher. Resolve: admin. Accountant: no access (as now).
+- `GET /ops/incidents` filters add `order_id` (the order page's Temperature card uses it).
+- `IncidentDetail` = incident + readings around it (2 h before → 1 h after) + `positions` on that
+  stretch + `reminders` (empty until Phase 6).
+- Door and cooling: **shown, no alerts** (candidate alerts are Phase 6 questions).
+
 ## Purpose
 Open, track and close temperature problems: `high`, `low` and `offline`. Decides *when* an
 incident exists; `notifications` decides who hears about it.

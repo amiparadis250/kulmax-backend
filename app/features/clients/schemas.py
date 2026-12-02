@@ -13,22 +13,22 @@ from pydantic import (
     model_validator,
 )
 
-from app.features.clients.models import ClientType
+from app.core.phone import Phone
+from app.features.clients.models import BusinessCategory, ClientType, TransportNeeded
+from app.features.orders.schemas import OrderOpsListOut
 
-_E164 = re.compile(r"^\+[1-9][0-9]{7,14}$")
+_TIN = re.compile(r"^[0-9]{9}$")
 
 
-def normalize_phone(value: str) -> str:
-    """Accept E.164 or a Rwandan local number; return E.164 (`+250788123456`)."""
-    cleaned = re.sub(r"[\s\-().]", "", value)
-    if cleaned.startswith("00"):
-        cleaned = "+" + cleaned[2:]
-    elif re.fullmatch(r"07[0-9]{8}", cleaned):  # local Rwandan mobile, e.g. 0788123456
-        cleaned = "+250" + cleaned[1:]
-    elif re.fullmatch(r"2507[0-9]{8}", cleaned):
-        cleaned = "+" + cleaned
-    if not _E164.fullmatch(cleaned):
-        raise ValueError("Phone must be in international format, e.g. +250788123456")
+def normalize_tin(value: str | None) -> str | None:
+    """Rwandan TIN: 9 digits; spaces and dashes are ignored. Empty → None."""
+    if value is None:
+        return None
+    cleaned = re.sub(r"[\s\-]", "", value)
+    if not cleaned:
+        return None
+    if not _TIN.fullmatch(cleaned):
+        raise ValueError("TIN must be 9 digits, e.g. 102345678")
     return cleaned
 
 
@@ -39,11 +39,13 @@ def _strip_or_none(value: str | None) -> str | None:
     return value or None
 
 
-Phone = Annotated[str, AfterValidator(normalize_phone)]
 Password = Annotated[str, Field(min_length=8, max_length=128)]
 FullName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
 CompanyName = Annotated[str | None, Field(max_length=255), AfterValidator(_strip_or_none)]
 Address = Annotated[str | None, Field(max_length=1000), AfterValidator(_strip_or_none)]
+Tin = Annotated[str | None, Field(max_length=30), AfterValidator(normalize_tin)]
+
+_BUSINESS_ONLY = ("company_name", "business_category", "tin_number")
 
 
 class _In(BaseModel):
@@ -63,13 +65,18 @@ class SignupIn(_In):
     email: EmailStr
     password: Password
     address: Address = None
+    business_category: BusinessCategory | None = None
+    tin_number: Tin = None
+    transport_needed: TransportNeeded | None = None
 
     @model_validator(mode="after")
     def _company_matches_type(self) -> Self:
         if self.type == ClientType.BUSINESS and not self.company_name:
             raise ValueError("company_name is required for a business account")
-        if self.type == ClientType.INDIVIDUAL and self.company_name:
-            raise ValueError("company_name must be empty for an individual account")
+        if self.type == ClientType.INDIVIDUAL:
+            for name in _BUSINESS_ONLY:
+                if getattr(self, name):
+                    raise ValueError(f"{name} must be empty for an individual account")
         return self
 
 
@@ -120,18 +127,25 @@ class ClientMeOut(BaseModel):
     phone: str
     email: str
     address: str | None
+    business_category: BusinessCategory | None
+    tin_number: str | None
+    transport_needed: TransportNeeded | None
     email_verified: bool
     created_at: datetime
 
 
 class ProfileUpdateIn(_In):
-    """Only the fields sent are changed. `company_name: null` / `address: null` clear them."""
+    """Only the fields sent are changed. `null` clears an optional field. Switching to
+    `individual` clears company_name, business_category and tin_number."""
 
     type: ClientType | None = None
     full_name: FullName | None = None
     company_name: CompanyName = None
     phone: Phone | None = None
     address: Address = None
+    business_category: BusinessCategory | None = None
+    tin_number: Tin = None
+    transport_needed: TransportNeeded | None = None
     new_password: Password | None = None
     current_password: str | None = Field(default=None, max_length=128)
 
@@ -163,8 +177,31 @@ class ClientOpsOut(BaseModel):
     phone: str
     email: str
     address: str | None
+    business_category: BusinessCategory | None
+    tin_number: str | None
+    transport_needed: TransportNeeded | None
     email_verified: bool
     is_active: bool
     last_login_at: datetime | None
     created_at: datetime
     updated_at: datetime
+
+
+class ClientMoney(BaseModel):
+    """Money across a client's orders (orders.md, clients extras). `paid_rwf` from Phase 3."""
+
+    ordered_rwf: float
+    paid_rwf: float
+    owed_rwf: float
+    open_rwf: float
+
+
+class ClientListOpsOut(ClientOpsOut):
+    orders_count: int
+    owed_rwf: float
+
+
+class ClientDetailOpsOut(ClientOpsOut):
+    order_counts: dict[str, int]
+    recent_orders: list[OrderOpsListOut]
+    totals: ClientMoney

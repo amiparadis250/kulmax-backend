@@ -90,6 +90,7 @@ class OrderProfile:
     """What `orders` needs to prefill a new order and check the client may order."""
 
     client_id: uuid.UUID
+    client_type: str
     contact_name: str
     company_name: str | None
     phone: str
@@ -102,6 +103,7 @@ async def get_order_profile(session: AsyncSession, client_id: uuid.UUID) -> Orde
     client = await get_client(session, client_id)
     return OrderProfile(
         client_id=client.id,
+        client_type=client.type.value,
         contact_name=client.full_name,
         company_name=client.company_name,
         phone=client.phone,
@@ -196,6 +198,9 @@ async def signup(session: AsyncSession, data: SignupIn, *, ip: str) -> str:
         email=email,
         password_hash=hash_password(data.password),
         address=data.address,
+        business_category=data.business_category,
+        tin_number=data.tin_number,
+        transport_needed=data.transport_needed,
         is_active=True,
     )
     session.add(client)
@@ -378,7 +383,12 @@ async def update_profile(
             raise BusinessRuleError(
                 "company_name must be empty for an individual account", code="invalid_company_name"
             )
-        changes["company_name"] = None
+        for name in ("business_category", "tin_number"):
+            if changes.get(name):
+                raise BusinessRuleError(
+                    f"{name} must be empty for an individual account", code="business_only_field"
+                )
+        changes.update(company_name=None, business_category=None, tin_number=None)
     elif not changes.get("company_name", client.company_name):
         raise BusinessRuleError(
             "company_name is required for a business account", code="invalid_company_name"
@@ -469,3 +479,29 @@ async def cleanup_stale_tokens(session: AsyncSession) -> None:
     )
     await session.commit()
     await rate_limit.delete_before(session, now - timedelta(days=1))
+
+
+# --- development seed ------------------------------------------------------------------------
+
+
+async def seed_demo_client(session: AsyncSession, data: SignupIn) -> Client:
+    """Development only (`tasks.py seed-demo`): create a verified, active client, or reset an
+    existing one to these details and password. No email is sent."""
+    email = _normalize_email(data.email)
+    client = await repository.get_by_email(session, email)
+    if client is None:
+        client = Client(email=email)
+        session.add(client)
+    client.type = data.type
+    client.full_name = data.full_name
+    client.company_name = data.company_name
+    client.phone = data.phone
+    client.address = data.address
+    client.business_category = data.business_category
+    client.tin_number = data.tin_number
+    client.transport_needed = data.transport_needed
+    client.password_hash = hash_password(data.password)
+    client.is_active = True
+    client.email_verified_at = client.email_verified_at or utcnow()
+    await session.commit()
+    return client

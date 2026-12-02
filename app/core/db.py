@@ -2,6 +2,7 @@
 
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import datetime
 
 from sqlalchemy import DateTime, MetaData, func
@@ -61,5 +62,25 @@ def get_session_factory() -> async_sessionmaker[AsyncSession]:
 
 async def get_session() -> AsyncIterator[AsyncSession]:
     """FastAPI dependency. Services own the transaction and call `commit()` themselves."""
+    async with get_session_factory()() as session:
+        yield session
+
+
+_handler_session_override: AsyncSession | None = None
+
+
+def override_handler_session(session: AsyncSession | None) -> None:
+    """Tests only: make event handlers use the test's session (and its rolled-back transaction)."""
+    global _handler_session_override
+    _handler_session_override = session
+
+
+@asynccontextmanager
+async def handler_session() -> AsyncIterator[AsyncSession]:
+    """A session for event handlers (they run after the publisher's commit, outside any request
+    dependency). Handlers commit their own writes."""
+    if _handler_session_override is not None:
+        yield _handler_session_override
+        return
     async with get_session_factory()() as session:
         yield session

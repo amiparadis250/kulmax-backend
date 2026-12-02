@@ -36,6 +36,13 @@ async def get_active_user(session: AsyncSession, user_id: uuid.UUID) -> User | N
     return user if user is not None and user.is_active else None
 
 
+async def names_by_ids(session: AsyncSession, user_ids: set[uuid.UUID]) -> dict[uuid.UUID, str]:
+    """Full names for showing "done by" columns in other features (missing ids are left out)."""
+    if not user_ids:
+        return {}
+    return {user.id: user.full_name for user in await repository.get_many(session, user_ids)}
+
+
 async def list_users(
     session: AsyncSession,
     params: PageParams,
@@ -119,6 +126,24 @@ async def authenticate(session: AsyncSession, email: str, password: str) -> User
     await session.commit()
     await session.refresh(user)
     return user
+
+
+async def seed_demo_user(
+    session: AsyncSession, *, email: str, full_name: str, role: Role, password: str
+) -> User:
+    """Development only (`tasks.py seed-demo`): create the user, or reset an existing one to this
+    role and password and re-activate it."""
+    existing = await repository.get_by_email(session, _normalize_email(email))
+    if existing is None:
+        return await create_user(
+            session, UserCreate(email=email, full_name=full_name, role=role, password=password)
+        )
+    existing.full_name = full_name
+    existing.role = role
+    existing.password_hash = hash_password(password)
+    existing.is_active = True
+    await session.commit()
+    return existing
 
 
 async def seed_admin(

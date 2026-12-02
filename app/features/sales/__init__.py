@@ -1,4 +1,4 @@
-"""Sales (money earned). Never linked to orders.
+"""Sales: money received, linked to orders (payments) or one-off.
 
-Status: not implemented yet. See docs/specs/sales.md.
+Public interface: `app.features.sales.service`. See docs/specs/sales.md.
 """

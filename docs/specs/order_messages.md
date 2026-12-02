@@ -1,5 +1,5 @@
 # Order messages
-Status: draft
+Status: implemented (Phase 2, 2026-12-02); client email for staff messages: Phase 6
 
 ## Purpose
 One message thread per order between the client and Kulmax staff: the written record of what
@@ -38,9 +38,12 @@ Roles per ADR 0007/0009 (`core/roles.py`): ALL_ROLES = admin, staff, accountant;
 | POST | `.../messages` | {body} | 201 `MessageOpsOut` | 404, 422 `thread_closed`, 422 `no_client_account` |
 | POST | `.../messages/read` | | 204 (marks all client messages read by staff) | 404 |
 
-`MessageClientOut`: id, sender_type, sender_name ("Kulmax" for staff, or the staff member's
-first name — see open questions), body, created_at, read (bool for the other side).
-`MessageOpsOut`: adds sender_staff_id, sender_client_id, staff full name, both read timestamps.
+`MessageClientOut`: id, sender_type, sender_name ("Kulmax" for every staff message; the
+client's own name for theirs), body, created_at, read (staff message: read by the client;
+client message: read by staff).
+`MessageOpsOut` (exact staff-app shape): id, order_id, sender_type, sender_name (client name or
+the staff member's full name), sender_staff_id, sender_client_id, body, read_by_client_at,
+read_by_staff_at, created_at.
 
 ## Business rules
 1. One thread per order; no separate thread table.
@@ -62,26 +65,27 @@ first name — see open questions), body, created_at, read (bool for the other s
 
 ## Events published / consumed
 - Publishes `order_message.created` {message_id, order_id, reference, client_id, sender_type}
-  → notifications: client message → staff dashboard feed (no WhatsApp, no email);
-  staff message → email to the client ("You have a new message about ORD-…").
+  → notifications: client message → staff dashboard feed (Phase 2; no WhatsApp, no email);
+  staff message → email to the client ("You have a new message about ORD-…"): Phase 6.
+  Staff marking a thread read also marks its feed entries read.
 - Consumes none.
 
 ## Jobs
 None.
 
 ## Acceptance criteria
-- [ ] Client posts and reads messages on own order; staff posts and reads on any order
-- [ ] Client B gets 404 on list / post / read of client A's thread
-- [ ] Body empty or > 2000 chars → 422
-- [ ] No edit/delete routes exist (405/404)
-- [ ] Accountant reads a thread; posting or marking read → 403
-- [ ] Rejected or cancelled order: POST → 422 `thread_closed` for both sides; GET still works
-- [ ] Staff post on an order without client → 422 `no_client_account`
-- [ ] Unread counts correct on both sides in order lists; mark-read resets the right side only
-- [ ] 11th client message within a minute → 429
-- [ ] `order_message.created` published; client message → staff dashboard notification; staff message → client email (fake sender)
+- [x] Client posts and reads messages on own order; staff posts and reads on any order
+- [x] Client B gets 404 on list / post / read of client A's thread
+- [x] Body empty or > 2000 chars → 422
+- [x] No edit/delete routes exist (405/404)
+- [x] Accountant reads a thread; posting or marking read → 403
+- [x] Rejected or cancelled order: POST → 422 `thread_closed` for both sides; GET still works
+- [x] Staff post on an order without client → 422 `no_client_account`
+- [x] Unread counts correct on both sides in order lists; mark-read resets the right side only
+- [x] 11th client message within a minute → 429
+- [x] `order_message.created` published; client message → staff dashboard notification (client email: Phase 6)
 
 ## Open questions
-- Should clients see the staff member's name, or always "Kulmax"? Draft: "Kulmax".
+- Clients see "Kulmax" for staff messages (default; see chat).
 - Attachments (photos of goods, delivery notes)? Not built.
-- Is the thread still open after `delivered` (for claims)? Draft: yes.
+- The thread stays open after `delivered` (for claims).

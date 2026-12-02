@@ -1,7 +1,7 @@
 """API entry point: `uvicorn app.main:app`.
 
 Two audiences (ADR 0006): staff routers are mounted under `/api/v1/ops`, client routers under
-`/api/v1/client`. Device ingest will be mounted under `/api/v1/ingest`.
+`/api/v1/client`, device ingest under `/api/v1/ingest`.
 """
 
 from fastapi import APIRouter, Depends, FastAPI
@@ -18,18 +18,26 @@ from app.features.clients.router_client import router as clients_client
 from app.features.clients.router_ops import router as clients_ops
 from app.features.dashboard.router_ops import router as dashboard_ops
 from app.features.incidents.router_ops import router as incidents_ops
+from app.features.inquiries.router_client import router as inquiries_client
+from app.features.inquiries.router_ops import router as inquiries_ops
 from app.features.notifications.router_ops import router as notifications_ops
+from app.features.order_messages.router_client import router as order_messages_client
+from app.features.order_messages.router_ops import router as order_messages_ops
 from app.features.orders.router_client import router as orders_client
 from app.features.orders.router_ops import router as orders_ops
+from app.features.readings.router_ops import ingest_router
 from app.features.readings.router_ops import router as readings_ops
 from app.features.reports.router_ops import router as reports_ops
+from app.features.sales.router_client import router as sales_client
 from app.features.sales.router_ops import router as sales_ops
 from app.features.sensors.router_ops import router as sensors_ops
+from app.features.tracking.router_ops import router as tracking_ops
 from app.features.users.router_ops import router as users_ops
 from app.features.vehicles.router_ops import router as vehicles_ops
 
 OPS_PREFIX = "/api/v1/ops"
 CLIENT_PREFIX = "/api/v1/client"
+INGEST_PREFIX = "/api/v1/ingest"
 
 OPS_ROUTERS: tuple[APIRouter, ...] = (
     auth_ops,
@@ -38,15 +46,24 @@ OPS_ROUTERS: tuple[APIRouter, ...] = (
     vehicles_ops,
     sensors_ops,
     readings_ops,
+    tracking_ops,
     incidents_ops,
     notifications_ops,
     orders_ops,
+    order_messages_ops,
     sales_ops,
     reports_ops,
     dashboard_ops,
+    inquiries_ops,
 )
 
-CLIENT_ROUTERS: tuple[APIRouter, ...] = (clients_client, orders_client)
+CLIENT_ROUTERS: tuple[APIRouter, ...] = (
+    clients_client,
+    orders_client,
+    order_messages_client,
+    sales_client,
+    inquiries_client,
+)
 
 
 class HealthResponse(BaseModel):
@@ -106,6 +123,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.include_router(router, prefix=OPS_PREFIX)
     for router in CLIENT_ROUTERS:
         app.include_router(router, prefix=CLIENT_PREFIX)
+    app.include_router(ingest_router, prefix=INGEST_PREFIX)
+
+    if settings.app_env == "development" or settings.print_client_emails:
+        # Until `notifications` sends real email: print client emails (verify / reset links).
+        from app.features.notifications.dev_email import register_dev_email_printer
+
+        register_dev_email_printer(settings)
 
     return app
 

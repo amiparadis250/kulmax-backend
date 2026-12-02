@@ -152,3 +152,38 @@ async def test_cleanup_removes_stale_tokens_and_rate_limit_rows(
     remaining = (await session.scalars(select(ClientActionToken.token_hash))).all()
     assert remaining == ["b" * 64]
     assert await session.scalar(select(func.count()).select_from(RateLimitEvent)) == 0
+
+
+async def test_list_and_detail_include_orders_and_money(
+    client: AsyncClient, staff: User, make_client: MakeClient
+) -> None:
+    from tests.features.orders.conftest import OPS_ORDERS, confirm_body, order_body
+
+    buyer = await make_client()
+    headers = auth_headers(staff)
+    first = (
+        await client.post(OPS_ORDERS, json=order_body(client_id=str(buyer.id)), headers=headers)
+    ).json()
+    await client.post(OPS_ORDERS, json=order_body(client_id=str(buyer.id)), headers=headers)
+    await client.post(
+        f"{OPS_ORDERS}/{first['id']}/status",
+        json=confirm_body(agreed_price_rwf=300000),
+        headers=headers,
+    )
+
+    row = (await client.get(OPS, params={"q": buyer.email}, headers=headers)).json()["items"][0]
+    assert row["orders_count"] == 2
+    assert row["owed_rwf"] == 0  # nothing delivered yet
+
+    detail = (await client.get(f"{OPS}/{buyer.id}", headers=headers)).json()
+    assert detail["order_counts"]["pending"] == 1
+    assert detail["order_counts"]["confirmed"] == 1
+    assert detail["order_counts"]["delivered"] == 0
+    assert len(detail["recent_orders"]) == 2
+    assert detail["recent_orders"][0]["reference"].startswith("ORD-")
+    assert detail["totals"] == {
+        "ordered_rwf": 300000,
+        "paid_rwf": 0,
+        "owed_rwf": 0,
+        "open_rwf": 300000,
+    }

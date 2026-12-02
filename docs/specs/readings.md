@@ -1,6 +1,37 @@
 # Readings
 Status: draft
 
+## Phase 4 contract (2026-12-02), pending "go": overrides the sections below where they differ
+**Gateway format (confirmed sample, owner 2026-12-02)** — `POST /api/v1/ingest/readings`:
+```json
+{ "device_id": "THS-00017", "vehicle_plate": "RAE 451 B", "firmware": "1.4.2",
+  "readings": [ { "measured_at": "2026-11-29T13:00:00Z", "temp_c": 4.2, "humidity_pct": 70,
+      "door_open": false, "cooling_on": true,
+      "location": { "lat": -1.9441, "lng": 30.0619, "speed_kmh": 48 },
+      "battery_pct": 88, "power_source": "vehicle", "signal_dbm": -77 } ] }
+```
+- The `kulmax_v1` **adapter** maps it to internal `ReadingIn` (temperature, humidity, door,
+  cooling, battery, power source, signal) + optional `PositionIn` (lat, lng, speed). A new
+  gateway format later = one new adapter.
+- Auth: header `X-Device-Token` (the sensor's token). `device_id` must match the token's sensor,
+  else 401. The truck comes from the **sensor registry**; `vehicle_plate` is ignored for routing
+  and only logged as a warning when it differs. `firmware` is stored on the sensor.
+- Batches up to 500 readings (late batches after signal loss accepted), processed in
+  `measured_at` order; duplicates (sensor, measured_at) ignored; per-reading problems go to
+  `rejected` without failing the batch. Readings more than 5 min in the future are rejected.
+- `location` missing, `null`, or `0,0` → the temperature is stored, the position skipped.
+- Response `IngestResult` {accepted, duplicates, rejected: [{index, reason}], positions}.
+
+`readings` table gains: humidity_pct (smallint, nullable), door_open (bool, nullable),
+cooling_on (bool, nullable), battery_pct (smallint, nullable), power_source (varchar(20),
+nullable: `vehicle` | `battery` | other text), signal_dbm (smallint, nullable).
+
+**API (staff):** `GET /ops/readings` (admin, dispatcher; `vehicle_id` or `sensor_id`, `from`,
+`to`, limit ≤ 1000) → `Page[ReadingRead]`; `GET /ops/readings/latest` → one per active
+cold-chain truck. `ReadingRead` = frontend shape {id, sensor_id, vehicle_id, temperature_c,
+measured_at, received_at} **+** humidity_pct, door_open, cooling_on, battery_pct, power_source,
+signal_dbm. `LatestReadingRead` adds the same extras and the truck's latest position.
+
 ## Purpose
 Store temperature readings sent by sensors through the GSM gateway, and serve temperature
 history. The gateway payload format is not decided, so ingest goes through adapters that

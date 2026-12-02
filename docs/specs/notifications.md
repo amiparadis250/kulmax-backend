@@ -14,6 +14,16 @@ Other features never send email themselves: they publish events and this feature
 `clients`/`orders`. WhatsApp, reminders, temperature alerts and OpenWA come later with
 `incidents`.
 
+## Phase 2 slice (2026-12-02): implemented
+Only the **staff dashboard feed** (the bell): the `notifications` table below is created in
+full, but Phase 2 writes only `channel = dashboard` rows (`status = sent`, no recipient), from:
+`order.created` with source `client_portal` (template `client_new_order`), `order.status_changed`
+by a client to `cancelled` (`client_cancelled_order`), `order_message.created` by a client
+(`client_message`). Kind `staff_order`. Visible to every staff role; `read_at` is shared (one
+person reading marks it read for all, same as message threads). Endpoints in Phase 2:
+`GET /ops/notifications/feed` (page, limit, `unread`) and `POST /ops/notifications/feed/{id}/read`.
+Email, WhatsApp, log, settings, OpenWA: Phase 6.
+
 ## Data model
 `notifications` (log + WhatsApp/email queue)
 | column | type | constraints |

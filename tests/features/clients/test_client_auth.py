@@ -83,10 +83,51 @@ async def test_signup_business_requires_company_name(
     assert missing.status_code == 422
 
 
+async def test_signup_business_stores_category_tin_and_transport(
+    client: AsyncClient, session: AsyncSession
+) -> None:
+    response = await client.post(
+        f"{BASE}/signup",
+        json=_signup_body(
+            type="business",
+            company_name="Fresh Foods Ltd",
+            email="biz@kulmax.rw",
+            business_category="food_beverage",
+            tin_number="102 345 678",
+            transport_needed="refrigerated",
+        ),
+    )
+
+    assert response.status_code == 202
+    created = await _client_by_email(session, "biz@kulmax.rw")
+    assert created is not None
+    assert created.business_category == "food_beverage"
+    assert created.tin_number == "102345678"
+    assert created.transport_needed == "refrigerated"
+
+
+async def test_signup_individual_may_give_transport_needed(
+    client: AsyncClient, session: AsyncSession
+) -> None:
+    response = await client.post(
+        f"{BASE}/signup", json=_signup_body(transport_needed="parcel_delivery")
+    )
+
+    assert response.status_code == 202
+    created = await _client_by_email(session, "jean@example.rw")
+    assert created is not None
+    assert created.transport_needed == "parcel_delivery"
+
+
 @pytest.mark.parametrize(
     "overrides",
     [
         {"type": "individual", "company_name": "Should Not Be Here"},
+        {"type": "individual", "business_category": "retail"},
+        {"type": "individual", "tin_number": "102345678"},
+        {"type": "business", "company_name": "X", "tin_number": "12345"},
+        {"type": "business", "company_name": "X", "business_category": "mining"},
+        {"transport_needed": "rocket"},
         {"phone": "12345"},
         {"email": "not-an-email"},
         {"password": "short"},

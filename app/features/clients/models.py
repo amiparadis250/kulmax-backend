@@ -13,6 +13,26 @@ class ClientType(StrEnum):
     BUSINESS = "business"
 
 
+class BusinessCategory(StrEnum):
+    """What a business client does (business accounts only)."""
+
+    AGRICULTURE = "agriculture"
+    HOSPITALITY = "hospitality"
+    FOOD_BEVERAGE = "food_beverage"
+    RETAIL = "retail"
+    OTHER = "other"
+
+
+class TransportNeeded(StrEnum):
+    """The kind of transport the client mainly needs (asked at signup)."""
+
+    REFRIGERATED = "refrigerated"
+    FRESH_PRODUCE = "fresh_produce"
+    FOOD_DELIVERY = "food_delivery"
+    PARCEL_DELIVERY = "parcel_delivery"
+    OTHER = "other"
+
+
 class ActionPurpose(StrEnum):
     VERIFY_EMAIL = "verify_email"
     RESET_PASSWORD = "reset_password"  # noqa: S105 - purpose name, not a secret
@@ -37,6 +57,10 @@ class Client(EntityMixin, Base):
             " OR (type = 'individual' AND company_name IS NULL)",
             name="company_name_matches_type",
         ),
+        CheckConstraint(
+            "type = 'business' OR (business_category IS NULL AND tin_number IS NULL)",
+            name="business_fields_only_for_business",
+        ),
     )
 
     type: Mapped[ClientType] = mapped_column(_str_enum(ClientType, "client_type"))
@@ -47,6 +71,14 @@ class Client(EntityMixin, Base):
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     address: Mapped[str | None] = mapped_column(Text)
+    business_category: Mapped[BusinessCategory | None] = mapped_column(
+        _str_enum(BusinessCategory, "business_category")
+    )
+    # Rwanda Revenue Authority TIN, 9 digits (business accounts only).
+    tin_number: Mapped[str | None] = mapped_column(String(9))
+    transport_needed: Mapped[TransportNeeded | None] = mapped_column(
+        _str_enum(TransportNeeded, "transport_needed")
+    )
     email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

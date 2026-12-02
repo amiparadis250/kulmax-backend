@@ -1,5 +1,12 @@
 # Vehicles
-Status: draft
+Status: Phase 3 slice implemented (2026-12-02): the truck list without temperature limits
+
+> **Owner decision 2026-11-30:** temperature limits belong to the **order**, not the truck. The
+> limit columns, `vehicle_limit_changes`, `/temperature-limits` endpoints and their rules below
+> are **dropped**. Implemented: `vehicles` {plate (normalised), type, in_service, is_active},
+> `GET /ops/vehicles` (all roles), `POST` / `PATCH` (admin), `GET /{id}` (all roles),
+> `PUT /{id}/in-service` (admin, dispatcher). Phase 4 adds sensors and the truck page
+> (orders carried + their incidents).
 
 ## Purpose
 The Kulmax fleet. Orders and sales pick a vehicle from this list. Cold-chain vehicles carry a

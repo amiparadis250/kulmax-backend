@@ -1,4 +1,34 @@
-"""SQLAlchemy models owned by `vehicles`. See docs/specs/vehicles.md.
+"""SQLAlchemy models owned by `vehicles`. See docs/specs/vehicles.md."""
 
-Not implemented yet. Models must inherit `EntityMixin, Base` from `app.core.db`.
-"""
+from enum import StrEnum
+
+from sqlalchemy import Boolean, Enum, String
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.core.db import Base, EntityMixin
+
+
+class VehicleType(StrEnum):
+    COLD_CHAIN = "cold_chain"
+    OTHER = "other"
+
+
+class Vehicle(EntityMixin, Base):
+    __tablename__ = "vehicles"
+
+    # Normalised: upper-case, no spaces (`RAE451B`); the apps display `RAE 451 B`.
+    plate: Mapped[str] = mapped_column(String(20), unique=True)
+    type: Mapped[VehicleType] = mapped_column(
+        Enum(
+            VehicleType,
+            name="vehicle_type",
+            native_enum=False,
+            create_constraint=True,
+            length=20,
+            values_callable=lambda members: [m.value for m in members],
+        )
+    )
+    # Not in service = parked: no alerts, not offered for new dispatches.
+    in_service: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    # Inactive = sold / retired: hidden from pickers; never deleted (sales and orders keep it).
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")

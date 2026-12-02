@@ -19,6 +19,9 @@ deactivate clients. See ADR 0006.
 | email | varchar(255) | unique, stored lower-cased; login name |
 | password_hash | varchar(255) | argon2 (same as staff) |
 | address | text | nullable |
+| business_category | varchar(20) | nullable; `agriculture` \| `hospitality` \| `food_beverage` \| `retail` \| `other` (CHECK); business only |
+| tin_number | varchar(9) | nullable; RRA TIN, 9 digits (spaces/dashes stripped); business only |
+| transport_needed | varchar(20) | nullable; `refrigerated` \| `fresh_produce` \| `food_delivery` \| `parcel_delivery` \| `other` (CHECK); both types |
 | email_verified_at | timestamptz | null until verified |
 | is_active | bool | default true |
 | last_login_at | timestamptz | nullable |
@@ -53,7 +56,7 @@ created_at}, index (key, created_at). Rows older than 1 day are deleted by a wor
 ## Endpoints: client portal (`/api/v1/client`, tag `client-auth` / `client-profile`)
 | method | path | auth | request | response | errors |
 |---|---|---|---|---|---|
-| POST | `/auth/signup` | public, rate-limited | {type, full_name, company_name?, phone, email, password (8–128), address?} | 202 `{message}` (same text whether or not the email exists) | 422, 429 |
+| POST | `/auth/signup` | public, rate-limited | {type, full_name, company_name?, phone, email, password (8–128), address?, business_category?, tin_number?, transport_needed?} | 202 `{message}` (same text whether or not the email exists) | 422, 429 |
 | POST | `/auth/verify-email` | public | {token} | 200 `ClientMeOut` | 400 `invalid_token` |
 | POST | `/auth/resend-verification` | client, rate-limited | | 202 `{message}` | 409 `already_verified`, 429 |
 | POST | `/auth/login` | public, rate-limited | {email, password} | `ClientTokenOut` {access_token, refresh_token, token_type, expires_in} | 401 `invalid_credentials`, 403 `account_deactivated`, 429 |
@@ -62,10 +65,11 @@ created_at}, index (key, created_at). Rows older than 1 day are deleted by a wor
 | POST | `/auth/forgot-password` | public, rate-limited | {email} | 202 `{message}` (always identical) | 429 |
 | POST | `/auth/reset-password` | public | {token, new_password} | 200 `{message}` | 400 `invalid_token`, 422 |
 | GET | `/me` | client | | `ClientMeOut` | 401 |
-| PATCH | `/me` | client | {type?, full_name?, company_name?, phone?, address?, new_password? + current_password} | `ClientMeOut` | 400 `wrong_password`, 422 |
+| PATCH | `/me` | client | {type?, full_name?, company_name?, phone?, address?, business_category?, tin_number?, transport_needed?, new_password? + current_password} | `ClientMeOut` | 400 `wrong_password`, 422 |
 | POST | `/me/change-email` | client | {new_email, current_password} | 202 `{message}` | 400 `wrong_password`, 422 |
 
-`ClientMeOut`: id, type, full_name, company_name, phone, email, address, email_verified (bool),
+`ClientMeOut`: id, type, full_name, company_name, phone, email, address, business_category,
+tin_number, transport_needed, email_verified (bool),
 created_at. Never password_hash, never token data.
 
 ## Endpoints: operations (`/api/v1/ops/clients`, tag `ops-clients`)
@@ -81,8 +85,11 @@ Clients cannot reach any `/ops` route (client token → 401).
 ## Business rules
 1. Email unique, case-insensitive. Signup with an existing email returns the same 202 as a
    new signup and emails the existing owner "you already have an account" (no enumeration).
-2. A business client must have `company_name`; an individual must not. Changing `type` in
-   PATCH applies the same rule. Both types have exactly the same rights.
+2. A business client must have `company_name`; an individual must not. `business_category` and
+   `tin_number` are business-only too (422 at signup, 422 `business_only_field` on PATCH);
+   switching to `individual` clears all three. `transport_needed` is optional for both types
+   (the portal form asks for it). Both types have exactly the same rights. *(Phase 1, owner
+   decision 2026-12-02: the portal's signup fields were added to the backend.)*
 3. Signup creates an unverified, active client and sends a verification email. Unverified
    clients can log in and edit their profile but **cannot create orders**
    (403 `email_not_verified`).
@@ -110,6 +117,46 @@ Clients cannot reach any `/ops` route (client token → 401).
     resend-verification 3/hour per client.
 14. Client IP comes from the connection (behind the proxy: uvicorn `--proxy-headers` with the
     proxy as the only trusted forwarder).
+
+15. *(Phase 1)* Email links point at the portal: `CLIENT_PORTAL_URL` (new setting, default
+    `http://localhost:3001`) + `/verify-email?token=…` and `/reset-password?token=…`.
+16. *(Phase 1)* Until `notifications` sends real email, a **development-only** handler
+    (`APP_ENV=development`) subscribes to the three client events and prints the email
+    (to, subject, link) to the API console, so verify / reset can be tested by hand. It is never
+    registered in `test` or `production`, so rule "tokens are never logged" still holds there.
+
+## What the frontend expects (Phase 0)
+The client portal is `web/` (owner, 2026-12-02). Today it signs up, logs in and stores data in its
+own SQLite store (`web/src/lib/db.server.ts`, `db-client.ts`). Its business-only signup collects
+company, contact person, email, phone, business address, business category, TIN and "transport
+needed"; there is no individual type, no verify page, no reset page and no profile page.
+
+## Frontend changes needed (Phase 1, `web/`)
+- New `web/src/integrations/` (same pattern as the staff app): `client.ts` (fetch wrapper for
+  `${NEXT_PUBLIC_API_URL}/api/v1/client`, error body → message, one shared refresh on 401 then
+  retry, logout on failure), `session.ts` (tokens + `ClientMeOut` in localStorage), `types/`
+  generated from `/openapi.json` (`npm run api:types`). No new libraries
+  (`openapi-typescript` via `npx`, as in the staff app).
+- `/login`: login → `POST /auth/login` + `GET /me`; deactivated → show the 403 message.
+- Signup: type switch **individual / business**; fields `full_name`, `company_name` (business
+  only), `phone`, `email`, `password`, `address` (optional), `business_category` and
+  `tin_number` (business only, optional), `transport_needed` (required by the form), privacy
+  checkbox. Success signs the client in (the "verify your email" banner shows); if the email
+  already had an account, it shows "check your email".
+- New pages `/verify-email?token=` (calls verify, then shows success/expired with "resend"),
+  `/reset-password?token=` (new password form). Forgot-password form calls the API.
+- New **Profile** tab: view/edit `PATCH /me` (name, phone, address, type/company), change
+  password (needs current password), change email (needs current password; "check your new inbox").
+  Banner "Verify your email" with resend while `email_verified` is false.
+- Logout calls `POST /auth/logout` with the refresh token, then clears the session.
+- Portal guard (`portal-gate.tsx`) uses the new session.
+- The SQLite-backed tabs (requests, parcels, history, addresses, notifications, management)
+  cannot work with backend accounts. Phase 1 hides them; the portal shows Overview + My account
+  only. Phase 2 brings orders on `/client/orders`. Owner decision 2026-12-02: the portal matches
+  the backend (no parcels / tracking numbers, address book, portal notifications or in-portal
+  admin area: the staff app is the admin side); `/tracking` redirects to `/portal`; the contact
+  form goes to the backend (`inquiries.md`) and shows on the admin dashboard.
+- Dev ports: staff app `:3000`, portal `:3001`; `CORS_ORIGINS` lists both.
 
 ## Service interface (for other features)
 - `get_client(session, client_id)`; `get_active_client(...)` (used by `core.auth`)
@@ -143,10 +190,13 @@ Tokens travel only in-process to build the email link; they are never logged.
 - [x] Email change: old email keeps working until the link is used; then new email logs in and is verified
 - [x] Client token → 401 on every `/ops` route; staff token → 401 on every `/client` route (re-checked as new client routes are added)
 - [x] Staff (all roles) list/search/filter clients and view one
-- [ ] Client detail includes their orders (with the `orders` feature)
+- [x] Client list has orders_count / owed_rwf; detail has order counts, 20 recent orders and money totals (Phase 2; paid from Phase 3)
 - [x] Deactivate/reactivate: admin only (staff → 403); deactivated client cannot log in or refresh
 - [x] Rate limits return 429 with Retry-After after the limit
 - [x] `/me` never returns password_hash or token data
+- [x] *(Phase 1)* Signup and PATCH store business_category / tin_number / transport_needed; business-only fields refused for individuals and cleared on switching to individual
+- [x] *(Phase 1)* Verification and reset emails link to `CLIENT_PORTAL_URL`; in development the link is printed to the console; in test/production nothing is printed
+- [x] *(Phase 1)* Portal end to end on the real API: individual and business signup, verify link, login, reload stays signed in, silent refresh, profile edit, password change, email change, forgot + reset, logout revokes the refresh token, deactivated client sees the "contact Kulmax" message
 
 ## Open questions
 - Should business clients later get several logins (team members under one company)?

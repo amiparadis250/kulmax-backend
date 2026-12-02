@@ -6,7 +6,8 @@ Two audiences, each with its own Next.js app: **staff** (operations app) and **c
 
 What it does: **orders** (shipment requests: clients create them on the portal, staff handle
 them), **order messages** (client ↔ Kulmax thread per order), **clients** (portal accounts),
-**sales** (money earned; never linked to orders),
+**sales** (money received: payments for orders or one-off sales),
+**inquiries** (website contact form),
 **temperature monitoring** of ~10 cold-chain vehicles (sensors → GSM gateway → this API), and
 **incidents + alerts** (high / low / offline) via WhatsApp (self-hosted OpenWA), email and dashboard.
 
@@ -96,12 +97,20 @@ uv run python tasks.py createdb           # create the dev database if missing
 uv run python tasks.py migrate            # alembic upgrade head
 uv run python tasks.py makemigration "add vehicles"   # autogenerate; always review the file
 uv run python tasks.py seed-admin --email admin@kulmax.rw --full-name "Admin"
+uv run python tasks.py seed-demo          # dev only: admin/staff/accountant@demo.kulmax.rw + 2 clients (SEED_DEMO_PASSWORD)
 uv run python tasks.py dev                # API on :8000, docs at /docs (or: python run.py)
 uv run python tasks.py worker             # scheduled jobs
 uv run python tasks.py test               # pytest (wipes + migrates TEST_DATABASE_URL, must end _test)
 uv run python tasks.py lint               # ruff check + format check + mypy
 uv run python tasks.py format
 ```
+Dev ports: staff app `:3000`, website + client portal (`web/`) `:3001`; both in `CORS_ORIGINS`.
+With `APP_ENV=development` the API prints client emails (verify / reset links to
+`CLIENT_PORTAL_URL`) to its console (`notifications/dev_email.py`); tests force `APP_ENV=test`.
+
+Event handlers run after the publisher's commit and open their own session with
+`core.db.handler_session()`; tests point it at the test transaction (`override_handler_session`).
+
 Tests: real Postgres; each test runs in a rolled-back transaction. Fixtures: `client` (HTTP),
 `session`, `make_user(role, ...)`, `admin`/`staff`/`accountant`, `auth_headers(user)` (staff).
 Client-portal fixtures in `tests/features/clients/conftest.py`: `make_client(...)`,
@@ -121,12 +130,16 @@ Client-portal fixtures in `tests/features/clients/conftest.py`: `make_client(...
 | Feature | Status |
 |---|---|
 | auth, users | implemented (`/ops`, `aud=staff`) |
-| clients | implemented (emails sent once `notifications` is built) |
-| order_messages | spec draft |
-| vehicles, sensors, readings, incidents, notifications, orders, sales, reports, dashboard | spec draft, skeleton only |
+| clients | implemented (emails sent once `notifications` is built; dev prints them, see Commands) |
+| inquiries | implemented (website contact form → admin dashboard) |
+| orders, order_messages | implemented without dispatch/delivery (Phase 2); Phase 5 adds them |
+| sales | implemented, linked to orders, correctable (Phase 3) |
+| vehicles | truck list only (Phase 3; no limits: they live on orders); sensors etc. Phase 4 |
+| notifications | staff dashboard feed + queued client emails (Phase 2–3); sending / WhatsApp / log: Phase 6 |
+| sensors, readings, incidents, reports, dashboard | spec draft, skeleton only |
 
-Current build order: core auth split (done) → clients (done) → vehicles → orders → order_messages → notifications (email slice) → sensors →
-readings → incidents → notifications (WhatsApp/alerts) → sales → dashboard → reports.
+Build order (integration brief, docs/integration/): 1 auth + clients + inquiries (done) → 2 orders + order_messages (done, no dispatch) → 3 sales linked to orders + truck list (done) →
+4 sensors, readings, incidents → 5 dispatch + delivery → 6 notifications, dashboard, reports, settings.
 
 ## Deployment target
 Hostinger VPS (Linux) running Docker Compose: reverse proxy (HTTPS) → api + frontend;

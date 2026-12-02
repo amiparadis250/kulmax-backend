@@ -14,6 +14,11 @@ async def get_by_id(session: AsyncSession, user_id: uuid.UUID) -> User | None:
     return await session.get(User, user_id)
 
 
+async def get_many(session: AsyncSession, user_ids: set[uuid.UUID]) -> Sequence[User]:
+    result = await session.execute(select(User).where(User.id.in_(user_ids)))
+    return result.scalars().all()
+
+
 async def get_by_email(session: AsyncSession, email: str) -> User | None:
     result = await session.execute(select(User).where(User.email == email))
     return result.scalar_one_or_none()

@@ -43,7 +43,8 @@ async def test_event_bus_delivers_to_subscribers() -> None:
         await events.publish("test.event", "hello")
         await events.publish("other.event", "ignored")
     finally:
-        events.clear_handlers()
+        # Only this test's handler: features register theirs at import (e.g. notifications).
+        events.unsubscribe("test.event", handler)
 
     assert received == ["hello"]
 

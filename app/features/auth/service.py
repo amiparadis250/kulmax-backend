@@ -6,9 +6,11 @@ user is rejected on the next request because `is_active` is checked on every tok
 """
 
 import uuid
+from datetime import timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import rate_limit
 from app.core.errors import AuthenticationError
 from app.core.security import create_token, decode_token
 from app.features.auth.schemas import TokenResponse
@@ -21,7 +23,17 @@ def _issue_tokens(user_id: uuid.UUID) -> TokenResponse:
     return TokenResponse(access_token=access, refresh_token=refresh, expires_in=expires_in)
 
 
-async def login(session: AsyncSession, email: str, password: str) -> TokenResponse:
+# Same limit as the client login (auth.md rule 9).
+LOGIN_PER_IP_EMAIL = (10, timedelta(minutes=15))
+
+
+async def login(session: AsyncSession, email: str, password: str, *, ip: str) -> TokenResponse:
+    await rate_limit.hit(
+        session,
+        f"staff-login:{ip}:{email.strip().lower()}",
+        limit=LOGIN_PER_IP_EMAIL[0],
+        window=LOGIN_PER_IP_EMAIL[1],
+    )
     user = await users_service.authenticate(session, email, password)
     if user is None:
         # Same message for unknown email, wrong password and inactive account.

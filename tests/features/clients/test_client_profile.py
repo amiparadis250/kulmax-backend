@@ -80,6 +80,43 @@ async def test_switching_to_business_requires_company_name(
     assert back.json()["company_name"] is None
 
 
+async def test_business_fields_update_and_clear_when_switching_to_individual(
+    client: AsyncClient, make_client: MakeClient
+) -> None:
+    me = await make_client(client_type=ClientType.BUSINESS, company_name="Fresh Foods")
+    headers = client_headers(me)
+
+    ok = await client.patch(
+        ME,
+        json={
+            "business_category": "retail",
+            "tin_number": "102345678",
+            "transport_needed": "other",
+        },
+        headers=headers,
+    )
+    assert ok.status_code == 200
+    assert ok.json()["business_category"] == "retail"
+    assert ok.json()["tin_number"] == "102345678"
+
+    back = await client.patch(ME, json={"type": "individual"}, headers=headers)
+    assert back.status_code == 200
+    body = back.json()
+    assert body["company_name"] is None
+    assert body["business_category"] is None
+    assert body["tin_number"] is None
+    assert body["transport_needed"] == "other"
+
+
+async def test_individual_cannot_set_business_fields(
+    client: AsyncClient, make_client: MakeClient
+) -> None:
+    me = await make_client()
+    response = await client.patch(ME, json={"tin_number": "102345678"}, headers=client_headers(me))
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "business_only_field"
+
+
 async def test_business_cannot_clear_company_name(
     client: AsyncClient, make_client: MakeClient
 ) -> None:

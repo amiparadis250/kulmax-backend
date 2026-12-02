@@ -22,3 +22,8 @@ def to_business_tz(value: datetime) -> datetime:
 def business_day_start_utc(day: date) -> datetime:
     """Midnight of `day` in Kigali, expressed in UTC. Use for report date filters."""
     return datetime.combine(day, time.min, tzinfo=business_tz()).astimezone(UTC)
+
+
+def business_today() -> date:
+    """Today's date in Kigali (the business day)."""
+    return to_business_tz(utcnow()).date()

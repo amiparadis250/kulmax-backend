@@ -1,58 +1,118 @@
 # Sales
-Status: draft
+Status: implemented (Phase 3, 2026-12-02)
 
 ## Purpose
-Money earned, entered by hand. **Sales and orders are completely separate**: a sale never
-references an order (no FK, no field).
+A sale is **money received**, entered by hand. It is either a **payment for an order** (a
+deposit, the balance, or the whole price; several per order) or a **one-off sale** with no order
+(a cash job). Each order's payment status is worked out from its linked sales. No invoices and
+no EBM for now (owner decision 2026-12-01).
+
+## What the frontend expects (Phase 0)
+Staff app `pending-types.ts` (`SaleRead`, `SaleCreate`, `SalePage`), mock rules
+(`createSale`, `salesFiltered`), `record-sale-dialog.tsx` (opens prefilled from an order:
+origin = pickup, destination, truck, amount = balance), `order-payments.tsx`
+(`GET /ops/orders/{id}/payments`), accountant "Delivered, not paid" (`GET /ops/orders?status=delivered&payment_status=unpaid,partly_paid`).
+Field names below follow it (owner: frontend naming wins).
 
 ## Data model
 `sales`
 | column | type | constraints |
 |---|---|---|
 | id | uuid | pk |
-| sale_date | date | not null (business date in Africa/Kigali) |
+| sale_date | date | not null, Kigali business date, not in the future |
+| order_id | uuid | fk orders, nullable (null = one-off sale), indexed |
+| client_id | uuid | fk clients, nullable; copied from the order (never sent by the frontend) |
 | origin | varchar(255) | not null |
 | destination | varchar(255) | not null |
-| vehicle_id | uuid | fk vehicles |
-| amount | numeric(14,2) | > 0; currency RWF |
-| currency | char(3) | fixed `RWF` (kept explicit for reports) |
-| payment_method | varchar(30) | see open questions; draft: `cash` \| `mobile_money` \| `bank_transfer` \| `cheque` \| `other` |
-| payment_reference | varchar(100) | nullable |
-| note | text | nullable |
-| recorded_by | uuid | fk users; the current user, never sent by the client |
+| vehicle_id | uuid | fk vehicles, nullable; **required for a one-off sale**; defaults to the order's truck |
+| amount | numeric(12,2) | > 0 (CHECK); RWF; JSON number in the API |
+| currency | char(3) | always `RWF` |
+| payment_method | varchar(20) | `cash` \| `mobile_money` \| `bank_transfer` \| `cheque` \| `other` |
+| payment_reference | varchar(100) | nullable (MoMo / bank reference) |
+| note | text | nullable, ≤ 2000 |
+| recorded_by | uuid | fk users; the caller, never sent |
+| edited_by, edited_at | uuid fk users, timestamptz | nullable; set when a sale is corrected |
 | created_at, updated_at | timestamptz | |
-Index on `sale_date`, `vehicle_id`.
+Indexes: sale_date, order_id, vehicle_id.
 
-## Endpoints (admin, accountant; staff → 403, ADR 0007/0009)
-| method | path | request | response | errors |
-|---|---|---|---|---|
-| GET | `/api/v1/ops/sales` | page, limit, `from`, `to` (sale_date), `vehicle_id`, `payment_method` | `Page[SaleRead]` + `total_amount` for the filter | |
-| POST | `/api/v1/ops/sales` | `SaleCreate` {sale_date, origin, destination, vehicle_id, amount, payment_method, payment_reference?, note?} | 201 `SaleRead` | 404/422 vehicle, 422 |
-| GET | `/api/v1/ops/sales/{id}` | | `SaleRead` (with recorded_by name) | 404 |
+`orders` gains `amount_paid_rwf numeric(12,2) not null default 0`: the sum of the order's sales,
+kept in step by `sales` (through `orders.service`, same transaction), so lists can filter and
+sort by payment status in the database.
+
+## Payment status (per order, computed by the backend)
+`paid` = `amount_paid_rwf`, `price` = `agreed_price_rwf`:
+| status | when |
+|---|---|
+| `unpaid` | paid = 0 |
+| `partly_paid` | 0 < paid < price (or paid > 0 with no price) |
+| `paid` | paid = price |
+| `overpaid` | paid > price (shown as "to check") |
+`balance_rwf` = price − paid (null without a price; negative when overpaid).
+
+## Endpoints (`/api/v1/ops`, tag `ops-sales`)
+| method | path | roles | request | response | errors |
+|---|---|---|---|---|---|
+| GET | `/ops/sales` | admin, accountant | page, limit, `from`, `to` (sale_date), `vehicle_id`, `order_id`, `payment_method` | `SalePage` = `Page[SaleRead]` + `total_amount` (for the whole filter) | 403 |
+| POST | `/ops/sales` | admin, accountant | `SaleCreate` {sale_date, origin, destination, vehicle_id?, order_id?, amount, payment_method, payment_reference?, note?} | 201 `SaleRead` | 404 order / vehicle, 422 |
+| GET | `/ops/sales/{id}` | admin, accountant | | `SaleRead` | 404 |
+| PATCH | `/ops/sales/{id}` | admin, accountant | `SaleUpdate` (any create field; `order_id: null` unlinks) | `SaleRead` | 404, 422 |
+| GET | `/client/orders/{id}/payments` | the client (own order; other → 404) | page, limit | `Page[PaymentClientOut]` {id, sale_date, amount, payment_method, payment_reference} | 404 |
+| GET | `/ops/orders/{id}/payments` | all staff (whoever sees the order) | page, limit | `Page[SaleRead]` oldest first | 404 |
+
+`SaleRead` (exact frontend shape): id, sale_date, origin, destination, vehicle_id,
+vehicle_plate, order_id, order_reference, amount, currency, payment_method, payment_reference,
+note, recorded_by, recorded_by_name, edited_at, edited_by_name, created_at.
 
 ## Business rules
-1. No link to orders anywhere (schema, API, code).
-2. `amount` is a Decimal > 0, serialised as a string to avoid float rounding.
-3. `recorded_by` = current user.
-4. Vehicle must exist (inactive vehicles allowed? see open questions; draft: must be active).
-5. `sale_date` cannot be in the future (Kigali date).
+1. Only admin and accountant record or list sales; the dispatcher gets 403 (but sees each
+   order's payment status, paid and balance on the order).
+2. A payment for an order needs the order to be `confirmed`, `dispatched` or `delivered`
+   (it has a price); otherwise 422 `order_not_payable`. `client_id` is copied from the order.
+3. A one-off sale (no order) needs a truck; a payment for an order may come before the truck
+   is known (deposit), and defaults to the order's truck when it has one.
+4. `amount` > 0 and ≤ 1 000 000 000; `sale_date` not after today (Kigali).
+5. Recording a payment updates the order's `amount_paid_rwf` in the same transaction.
+6. `recorded_by` = the caller. A wrong sale is **corrected** with PATCH (owner decision
+   2026-12-02): `edited_by` / `edited_at` are recorded, and the paid totals of the old and new
+   order move with it. Sales are never deleted.
+7. Overpaying is allowed (status `overpaid`, to check); nothing blocks a payment.
+
+## What else changes
+- **Orders:** `amount_paid_rwf`, `balance_rwf`, `payment_status` become real; the
+  `payment_status` list filter works in the database. `GET /ops/orders/{id}/payments` returns the
+  order's sales.
+- **Clients (ops):** list `owed_rwf` and detail `totals.paid_rwf` / `owed_rwf` / `open_rwf`
+  use real payments (owed = balance on delivered orders; open = balance on confirmed +
+  dispatched).
+- **Client portal** (owner decision 2026-12-02): once the price is visible the client sees
+  `amount_paid_rwf`, `balance_rwf`, `payment_status` and the list of payments, and each payment
+  queues a "payment received" email (`notifications`, template `payment_received`; sent by the
+  Phase 6 email worker, printed in the dev console meanwhile).
 
 ## Events published / consumed
-None.
+- `sale.recorded` {sale_id, order_id, client_id, amount, sale_date, payment_method} →
+  `notifications` queues the client's "payment received" email. Handoff notifications: Phase 6.
 
-## Jobs
-None.
+## Frontend changes needed
+- Staff app: sales types generated; the workspace Sales page rebuilt on `/ops/sales` (filters,
+  paging, total, CSV, record, correct); "Correct" on the order's Payment card.
+- Portal: Payment section on the order page.
 
 ## Acceptance criteria
-- [ ] Admin and accountant record and list sales; `recorded_by` is the caller; staff → 403
-- [ ] Amount ≤ 0 or non-numeric → 422; amount round-trips exactly (no float error)
-- [ ] Future sale_date → 422
-- [ ] Sale schema has no order reference
-- [ ] List filters by date range, vehicle and payment method; returns total amount for the filter
-- [ ] Unknown vehicle → error
+- [x] Admin and accountant record and list sales; `recorded_by` is the caller; dispatcher → 403
+- [x] Payment on an order: deposit → `partly_paid`, balance → `paid`, more → `overpaid`; balance and paid right on list and detail
+- [x] Payment on a pending / rejected / cancelled order → 422 `order_not_payable`; unknown order → 404
+- [x] One-off sale without a truck → 422; payment for an order without a truck → OK
+- [x] Amount ≤ 0, future date, unknown method, unknown field → 422; amount round-trips exactly
+- [x] List filters (dates, truck, order, method) and `total_amount` for the whole filter
+- [x] `GET /ops/orders/{id}/payments` lists the order's payments oldest first, for every staff role
+- [x] Orders `payment_status` filter (e.g. delivered + unpaid / partly paid) works in the database
+- [x] Client list / detail money uses real payments
+- [x] `sale.recorded` published
+
+- [x] A wrong sale is corrected; edited_by / edited_at set; old and new order totals follow
+- [x] Client sees payments on their order (other client → 404) and a payment-received email is queued
 
 ## Open questions
-- **Are the sale fields complete?** (customer name? invoice number? VAT?)
-- Final list of payment methods.
-- Can sales be edited or deleted, and by whom (draft: not editable; admin-only correction)?
-- Can a sale use an inactive vehicle (historical entry)?
+- Deferred to Phase 6 (owner, 2026-12-01/02): refunds and "refund needed", credit warning at
+  confirm, overdue days, staff handoff notifications.

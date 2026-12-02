@@ -1,4 +1,5 @@
-"""Vehicles, temperature limits and the limits audit log.
+"""The Kulmax fleet: trucks (plate, type, in service / parked, active).
 
-Status: not implemented yet. See docs/specs/vehicles.md.
+Temperature limits belong to orders, not trucks (owner decision 2026-11-30). Sensors, readings and
+incidents attach in Phase 4. Public interface: `app.features.vehicles.service`.
 """

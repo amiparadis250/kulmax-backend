@@ -1,6 +1,14 @@
 # Sensors
 Status: draft
 
+## Phase 4 contract (2026-12-02), pending "go": overrides the sections below where they differ
+- Endpoints as below; `SensorRead` (frontend shape) adds `firmware`, `last_position_at`,
+  `battery_pct`, `signal_dbm`, `power_source` (from the latest reading). Reads: admin +
+  dispatcher; writes, token, rotate: admin. One active sensor per truck.
+- `offline_after_minutes` default 45 (readings every 5 min). Offline uses **temperature
+  readings only**; trucks not in service, inactive or not cold chain are never offline.
+- Offline check: worker job every 60 s.
+
 ## Purpose
 Thermal sensors installed in cold-chain vehicles, the per-device secret token the gateway uses to
 post readings, when each sensor was last heard from, and the periods it was offline.

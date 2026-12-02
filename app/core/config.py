@@ -21,10 +21,18 @@ class Settings(BaseSettings):
     client_access_token_minutes: int = 15
     client_refresh_token_days: int = 30
 
-    cors_origins: list[str] = ["http://localhost:3000"]
+    # Staff operations app (:3000) and website / client portal (:3001).
+    cors_origins: list[str] = ["http://localhost:3000", "http://localhost:3001"]
+    # Base URL of the client portal, used to build links in client emails.
+    client_portal_url: str = "http://localhost:3001"
+    # Until email sending exists (Phase 6): write client emails (verify / reset links) to the API
+    # log. Always on in development; turn on in production only while no email provider is set.
+    print_client_emails: bool = False
     business_timezone: str = "Africa/Kigali"
 
     seed_admin_password: str = ""
+    # Password for the demo accounts created by `tasks.py seed-demo` (development only).
+    seed_demo_password: str = ""
 
 
 @lru_cache

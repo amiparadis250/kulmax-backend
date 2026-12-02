@@ -1,4 +1,6 @@
-"""High / low / offline incidents and their lifecycle.
+"""Temperature incidents (high / low against the carried order's limits, offline).
 
-Status: not implemented yet. See docs/specs/incidents.md.
+Public interface: `app.features.incidents.service`. See docs/specs/incidents.md.
 """
+
+from app.features.incidents import handlers as _handlers  # noqa: F401 - registers event handlers

@@ -1,4 +1,4 @@
-"""Temperature readings and the device ingest endpoint.
+"""Gateway ingest (adapters), stored readings and temperature history.
 
-Status: not implemented yet. See docs/specs/readings.md.
+Public interface: `app.features.readings.service`. See docs/specs/readings.md.
 """

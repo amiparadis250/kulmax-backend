@@ -169,3 +169,28 @@ async def test_refresh_rejects_deactivated_user(client: AsyncClient, make_user: 
     refresh, _ = create_token(user.id, "refresh", audience="staff")
     response = await client.post("/api/v1/ops/auth/refresh", json={"refresh_token": refresh})
     assert response.status_code == 401
+
+
+# --- rate limiting (auth.md rule 9) --------------------------------------------------------
+
+
+async def test_login_is_rate_limited_per_ip_and_email(client: AsyncClient, staff: User) -> None:
+    for _ in range(10):
+        assert (await _login(client, staff.email, "wrong-password"))["status"] == 401
+
+    response = await client.post(
+        "/api/v1/ops/auth/login", json={"email": staff.email, "password": DEFAULT_PASSWORD}
+    )
+
+    assert response.status_code == 429
+    assert response.json()["error"]["code"] == "rate_limited"
+    assert int(response.headers["Retry-After"]) > 0
+
+
+async def test_login_limit_is_per_email(client: AsyncClient, make_user: MakeUser) -> None:
+    blocked = await make_user(Role.STAFF)
+    other = await make_user(Role.STAFF)
+    for _ in range(10):
+        await _login(client, blocked.email, "wrong-password")
+
+    assert (await _login(client, other.email))["status"] == 200
