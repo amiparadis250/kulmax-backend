@@ -50,7 +50,7 @@ services:
       - staff
       - api
 
-  # Website + client portal (kulmax.tech).
+  # Website + client portal (kulmaxapp.tech).
   web:
     build:
       context: ./web
@@ -61,7 +61,7 @@ services:
     restart: unless-stopped
     logging: *logging
 
-  # Staff operations app (app.kulmax.tech). Always built in real API mode (no mock, no role switcher).
+  # Staff operations app (app.kulmaxapp.tech). Always built in real API mode (no mock, no role switcher).
   staff:
     build:
       context: ./staff
@@ -72,7 +72,7 @@ services:
     restart: unless-stopped
     logging: *logging
 
-  # FastAPI (api.kulmax.tech): /api/v1 and the sensor gateway ingest. Migrations: deploy.sh.
+  # FastAPI (api.kulmaxapp.tech): /api/v1 and the sensor gateway ingest. Migrations: deploy.sh.
   api:
     <<: *backend
 

@@ -142,8 +142,8 @@ Build order (integration brief, docs/integration/): 1 auth + clients + inquiries
 4 sensors, readings, incidents → 5 dispatch + delivery → 6 notifications, dashboard, reports, settings.
 
 ## Deployment
-One VPS (Debian, Docker Compose): Caddy (HTTPS) → `web` (kulmax.tech), `staff` (app.kulmax.tech),
-`api` (api.kulmax.tech); `worker` and `db` (Postgres 16) internal only. Files and runbook in
+One VPS (Debian, Docker Compose): Caddy (HTTPS) → `web` (kulmaxapp.tech), `staff` (app.kulmaxapp.tech),
+`api` (api.kulmaxapp.tech); `worker` and `db` (Postgres 16) internal only. Files and runbook in
 `deploy/` (`docker-compose.prod.yml`, `Caddyfile`, `.env.example`, `deploy.sh`, `backup.sh`,
 `DEPLOY.md`; local test: `docker-compose.local.yml`). In production the API refuses to start
 with a default `DATABASE_URL`, a weak `JWT_SECRET` or non-https `CORS_ORIGINS`, and `/docs` is

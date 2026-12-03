@@ -16,23 +16,23 @@
 }
 
 # Website + client portal.
-kulmax.tech {
+kulmaxapp.tech {
 	import common
 	reverse_proxy web:3000
 }
 
-www.kulmax.tech {
-	redir https://kulmax.tech{uri} permanent
+www.kulmaxapp.tech {
+	redir https://kulmaxapp.tech{uri} permanent
 }
 
 # Staff operations app.
-app.kulmax.tech {
+app.kulmaxapp.tech {
 	import common
 	reverse_proxy staff:3000
 }
 
 # API (both apps and the sensor gateway).
-api.kulmax.tech {
+api.kulmaxapp.tech {
 	import common
 	reverse_proxy api:8000
 }

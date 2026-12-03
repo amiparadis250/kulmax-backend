@@ -2,9 +2,9 @@
 
 | Address | Container | What |
 |---|---|---|
-| `https://kulmax.tech` (`www.` redirects here) | `web` | Website + client portal |
-| `https://app.kulmax.tech` | `staff` | Staff operations app |
-| `https://api.kulmax.tech` | `api` | FastAPI: both apps + sensor gateway |
+| `https://kulmaxapp.tech` (`www.` redirects here) | `web` | Website + client portal |
+| `https://app.kulmaxapp.tech` | `staff` | Staff operations app |
+| `https://api.kulmaxapp.tech` | `api` | FastAPI: both apps + sensor gateway |
 | not public | `worker` | Scheduled jobs (offline-sensor check every minute, nightly clean-ups) |
 | not public | `db` | Postgres 16, data in the `pg_data` volume |
 
@@ -48,7 +48,7 @@ openssl rand -hex 32     # -> JWT_SECRET
 nano .env
 ```
 Fill `POSTGRES_PASSWORD`, `JWT_SECRET`, `SEED_ADMIN_PASSWORD` and (optional)
-`GOOGLE_MAPS_API_KEY`. The addresses are already set for kulmax.tech. The API refuses to start
+`GOOGLE_MAPS_API_KEY`. The addresses are already set for kulmaxapp.tech. The API refuses to start
 if `DATABASE_URL` or `JWT_SECRET` is missing / weak, or `CORS_ORIGINS` is not https.
 
 ### 1.4 Build, migrate, start
@@ -60,9 +60,9 @@ Postgres, runs `alembic upgrade head`, starts everything and prints `docker comp
 
 Check:
 ```bash
-curl https://api.kulmax.tech/health          # {"status":"ok","database":"ok"}
+curl https://api.kulmaxapp.tech/health          # {"status":"ok","database":"ok"}
 ```
-Then open https://kulmax.tech and https://app.kulmax.tech. If HTTPS fails at first, see
+Then open https://kulmaxapp.tech and https://app.kulmaxapp.tech. If HTTPS fails at first, see
 `docker compose -f docker-compose.prod.yml logs caddy` (usually DNS not pointing here yet, or
 port 80/443 closed).
 
@@ -70,9 +70,9 @@ port 80/443 closed).
 Uses `SEED_ADMIN_PASSWORD` from `.env` (safe to run again: it never creates a second one).
 ```bash
 docker compose -f docker-compose.prod.yml exec api \
-  python tasks.py seed-admin --email admin@kulmax.tech --full-name "Your Name"
+  python tasks.py seed-admin --email admin@kulmaxapp.tech --full-name "Your Name"
 ```
-Sign in at https://app.kulmax.tech, then create the other staff accounts in Users. You can
+Sign in at https://app.kulmaxapp.tech, then create the other staff accounts in Users. You can
 then empty `SEED_ADMIN_PASSWORD` in `.env`.
 
 ### 1.6 Backups (daily at 02:00 Kigali time)
@@ -132,7 +132,7 @@ Then fix forward: push a fix (or `git revert`) and run `deploy.sh`. Last resort:
 latest backup.
 
 ## 3. Sensors / gateway
-The gateway posts to `https://api.kulmax.tech/api/v1/ingest/readings` with the header
+The gateway posts to `https://api.kulmaxapp.tech/api/v1/ingest/readings` with the header
 `X-Device-Token: <token>`. Each sensor has its own token, shown once when an admin registers
 it (Settings → Sensors). Format: `backend/docs/specs/readings.md`.
 
