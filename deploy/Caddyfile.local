@@ -1,0 +1,31 @@
+# Local test of the production stack (docker-compose.local.yml): plain HTTP on port 8080.
+# *.localhost names resolve to this PC in browsers, no hosts-file changes needed.
+{
+	auto_https off
+}
+
+(common) {
+	encode zstd gzip
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+		-X-Powered-By
+	}
+}
+
+http://web.localhost {
+	import common
+	reverse_proxy web:3000
+}
+
+http://app.localhost {
+	import common
+	reverse_proxy staff:3000
+}
+
+http://api.localhost {
+	import common
+	reverse_proxy api:8000
+}

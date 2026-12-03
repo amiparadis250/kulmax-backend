@@ -1,0 +1,22 @@
+# Local test of the production stack on a developer PC (not for the server). From the folder that
+# holds the three repos (backend, Kulmax-frontend, web):
+#
+#   docker compose --project-directory . -p kulmax-local \
+#     -f backend/deploy/docker-compose.prod.yml -f backend/deploy/docker-compose.local.yml \
+#     --env-file backend/deploy/.env.local up -d --build
+#
+# .env.local: copy .env.example and use the http://*.localhost:8080 values shown there.
+# Open http://web.localhost:8080, http://app.localhost:8080, http://api.localhost:8080/health
+
+services:
+  caddy:
+    ports: !override
+      - "8080:80"
+    volumes: !override
+      - ./backend/deploy/Caddyfile.local:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+  staff:
+    build:
+      context: ./Kulmax-frontend     # the repo's folder name on a PC (./staff on the server)

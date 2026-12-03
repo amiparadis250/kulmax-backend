@@ -141,12 +141,14 @@ Client-portal fixtures in `tests/features/clients/conftest.py`: `make_client(...
 Build order (integration brief, docs/integration/): 1 auth + clients + inquiries (done) → 2 orders + order_messages (done, no dispatch) → 3 sales linked to orders + truck list (done) →
 4 sensors, readings, incidents → 5 dispatch + delivery → 6 notifications, dashboard, reports, settings.
 
-## Deployment target
-Hostinger VPS (Linux) running Docker Compose: reverse proxy (HTTPS) → api + frontend;
-worker, db and openwa on the internal network only. OpenWA uses a dedicated SIM/number.
+## Deployment
+One VPS (Debian, Docker Compose): Caddy (HTTPS) → `web` (kulmax.tech), `staff` (app.kulmax.tech),
+`api` (api.kulmax.tech); `worker` and `db` (Postgres 16) internal only. Files and runbook in
+`deploy/` (`docker-compose.prod.yml`, `Caddyfile`, `.env.example`, `deploy.sh`, `backup.sh`,
+`DEPLOY.md`; local test: `docker-compose.local.yml`). In production the API refuses to start
+with a default `DATABASE_URL`, a weak `JWT_SECRET` or non-https `CORS_ORIGINS`, and `/docs` is
+off unless `EXPOSE_DOCS=true`. Migrations run from `deploy.sh`, not on container start.
 
 ## Deferred (decided to postpone)
-- Docker / Docker Compose (`api`, `worker`, `db`, `openwa` with `rmyndharis/openwa`,
-  `ENGINE_TYPE=baileys`, `AUTO_START_SESSIONS=true`, `./data` volume, not public). Local dev
-  currently uses a locally installed PostgreSQL.
+- OpenWA container (`rmyndharis/openwa`, internal network, dedicated SIM) with WhatsApp alerts.
 - Email provider (dev/tests use the fake sender; `EMAIL_BACKEND=fake`) and OpenWA configuration.

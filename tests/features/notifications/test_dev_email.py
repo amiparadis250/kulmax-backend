@@ -58,9 +58,14 @@ async def test_print_client_emails_turns_it_on_outside_development(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     settings = get_settings().model_copy(
-        update={"app_env": "production", "print_client_emails": True}
+        update={
+            "app_env": "production",
+            "print_client_emails": True,
+            "database_url": "postgresql+asyncpg://kulmax:secret@db:5432/kulmax",
+            "jwt_secret": "x" * 40,
+            "cors_origins": ["https://app.kulmax.tech"],
+        }
     )
-    settings = settings.model_copy(update={"jwt_secret": "x" * 40})
     create_app(settings)
     try:
         await events.publish(

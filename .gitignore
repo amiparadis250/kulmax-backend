@@ -8,3 +8,5 @@ __pycache__/
 .coverage
 htmlcov/
 data/
+.env.local
+*.sql.gz

@@ -4,13 +4,15 @@ Two audiences (ADR 0006): staff routers are mounted under `/api/v1/ops`, client 
 `/api/v1/client`, device ingest under `/api/v1/ingest`.
 """
 
+from urllib.parse import urlsplit
+
 from fastapi import APIRouter, Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import Settings, get_settings
+from app.core.config import DEFAULT_DATABASE_URL, DEFAULT_JWT_SECRET, Settings, get_settings
 from app.core.db import get_session
 from app.core.errors import AppError, ErrorResponse, register_error_handlers
 from app.features.auth.router_ops import router as auth_ops
@@ -76,19 +78,43 @@ class ServiceUnavailableError(AppError):
     code = "service_unavailable"
 
 
+def _is_secure_origin(origin: str) -> bool:
+    """https, or plain http on this machine only (the local production-mode test)."""
+    if origin.startswith("https://"):
+        return True
+    host = urlsplit(origin).hostname or ""
+    return origin.startswith("http://") and (host == "localhost" or host.endswith(".localhost"))
+
+
 def _check_settings(settings: Settings) -> None:
-    if settings.app_env == "production" and (
-        settings.jwt_secret == "change-me" or len(settings.jwt_secret) < 32  # noqa: S105
-    ):
-        raise RuntimeError("JWT_SECRET must be set to a random value of 32+ chars in production")
+    """Refuse to start in production with development defaults or missing secrets."""
+    if settings.app_env != "production":
+        return
+    problems = []
+    if settings.database_url == DEFAULT_DATABASE_URL:
+        problems.append("DATABASE_URL must be set")
+    if settings.jwt_secret == DEFAULT_JWT_SECRET or len(settings.jwt_secret) < 32:
+        problems.append("JWT_SECRET must be set to a random value of 32+ chars")
+    if not settings.cors_origins or not all(map(_is_secure_origin, settings.cors_origins)):
+        problems.append("CORS_ORIGINS must list the https:// addresses of the apps")
+    if problems:
+        raise RuntimeError("Invalid production settings: " + "; ".join(problems))
+
+
+def _docs_enabled(settings: Settings) -> bool:
+    return settings.app_env != "production" or settings.expose_docs
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     _check_settings(settings)
 
+    docs = _docs_enabled(settings)
     app = FastAPI(
         title="Kulmax API",
+        docs_url="/docs" if docs else None,
+        redoc_url="/redoc" if docs else None,
+        openapi_url="/openapi.json" if docs else None,
         version="0.2.0",
         description=(
             "Kulmax transport: client portal (`/api/v1/client`) and operations "

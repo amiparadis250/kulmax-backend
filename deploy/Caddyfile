@@ -1,0 +1,38 @@
+# Kulmax reverse proxy. Caddy gets and renews the HTTPS certificates automatically
+# (DNS for all four names must point at this server, and ports 80 + 443 must be open).
+
+(common) {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), payment=()"
+		-Server
+		-X-Powered-By
+	}
+	log
+}
+
+# Website + client portal.
+kulmax.tech {
+	import common
+	reverse_proxy web:3000
+}
+
+www.kulmax.tech {
+	redir https://kulmax.tech{uri} permanent
+}
+
+# Staff operations app.
+app.kulmax.tech {
+	import common
+	reverse_proxy staff:3000
+}
+
+# API (both apps and the sensor gateway).
+api.kulmax.tech {
+	import common
+	reverse_proxy api:8000
+}

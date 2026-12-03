@@ -1,0 +1,107 @@
+# Kulmax production stack on one VPS. Lives in /opt/kulmax/ next to the three repos:
+#   /opt/kulmax/{backend,staff,web}  +  docker-compose.prod.yml  Caddyfile  .env  deploy.sh  backup.sh
+# See DEPLOY.md. Only Caddy publishes ports (80/443); everything else is on the internal network.
+
+name: kulmax
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-backend: &backend
+  build: ./backend
+  image: kulmax-backend:latest       # api and worker share this image
+  restart: unless-stopped
+  logging: *logging
+  environment:
+    APP_ENV: production
+    DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+    JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+    CORS_ORIGINS: ${CORS_ORIGINS:?set CORS_ORIGINS in .env}
+    CLIENT_PORTAL_URL: ${CLIENT_PORTAL_URL:?set CLIENT_PORTAL_URL in .env}
+    PRINT_CLIENT_EMAILS: ${PRINT_CLIENT_EMAILS:-true}
+    EXPOSE_DOCS: ${EXPOSE_DOCS:-false}
+    EMAIL_API_KEY: ${EMAIL_API_KEY:-}
+    EMAIL_FROM: ${EMAIL_FROM:-}
+    SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
+    BUSINESS_TIMEZONE: Africa/Kigali
+    WEB_CONCURRENCY: ${API_WORKERS:-2}   # Uvicorn worker processes (api only)
+  depends_on:
+    db:
+      condition: service_healthy
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    logging: *logging
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"                # HTTP/3
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data             # TLS certificates: keep this volume
+      - caddy_config:/config
+    depends_on:
+      - web
+      - staff
+      - api
+
+  # Website + client portal (kulmax.tech).
+  web:
+    build:
+      context: ./web
+      args:
+        NEXT_PUBLIC_API_URL: ${API_PUBLIC_URL:?set API_PUBLIC_URL in .env}
+        SITE_URL: ${SITE_URL:?set SITE_URL in .env}
+    image: kulmax-web:latest
+    restart: unless-stopped
+    logging: *logging
+
+  # Staff operations app (app.kulmax.tech). Always built in real API mode (no mock, no role switcher).
+  staff:
+    build:
+      context: ./staff
+      args:
+        NEXT_PUBLIC_API_URL: ${API_PUBLIC_URL}
+        NEXT_PUBLIC_GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
+    image: kulmax-staff:latest
+    restart: unless-stopped
+    logging: *logging
+
+  # FastAPI (api.kulmax.tech): /api/v1 and the sensor gateway ingest. Migrations: deploy.sh.
+  api:
+    <<: *backend
+
+  # Scheduled jobs (offline-sensor check every minute, nightly clean-ups). Exactly ONE.
+  worker:
+    <<: *backend
+    command: ["python", "-m", "app.worker"]
+    healthcheck:
+      disable: true                  # the image's check calls the API port, which the worker has not
+
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-kulmax}
+      POSTGRES_USER: ${POSTGRES_USER:-kulmax}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # WhatsApp (OpenWA) is added with the alerts work (Phase 6), see DEPLOY.md.
+
+volumes:
+  pg_data:
+  caddy_data:
+  caddy_config:

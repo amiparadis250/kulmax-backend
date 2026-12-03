@@ -5,16 +5,20 @@ from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# Development defaults; production refuses to start with them (see `app.main._check_settings`).
+DEFAULT_DATABASE_URL = "postgresql+asyncpg://kulmax:kulmax@localhost:5432/kulmax"
+DEFAULT_JWT_SECRET = "change-me"  # noqa: S105
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     app_env: Literal["development", "test", "production"] = "development"
 
-    database_url: str = "postgresql+asyncpg://kulmax:kulmax@localhost:5432/kulmax"
+    database_url: str = DEFAULT_DATABASE_URL
     test_database_url: str = "postgresql+asyncpg://kulmax:kulmax@localhost:5432/kulmax_test"
 
-    jwt_secret: str = "change-me"  # noqa: S105 - overridden by env; checked at startup
+    jwt_secret: str = DEFAULT_JWT_SECRET
     jwt_algorithm: str = "HS256"
     access_token_minutes: int = 30
     refresh_token_days: int = 7
@@ -29,6 +33,14 @@ class Settings(BaseSettings):
     # log. Always on in development; turn on in production only while no email provider is set.
     print_client_emails: bool = False
     business_timezone: str = "Africa/Kigali"
+
+    # Interactive API docs (/docs, /redoc, /openapi.json). Always on outside production; in
+    # production only when this is true.
+    expose_docs: bool = False
+
+    # Email provider (Phase 6, not used yet): optional until email sending is built.
+    email_api_key: str = ""
+    email_from: str = ""
 
     seed_admin_password: str = ""
     # Password for the demo accounts created by `tasks.py seed-demo` (development only).
