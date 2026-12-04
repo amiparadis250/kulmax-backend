@@ -101,3 +101,23 @@ async def list_periods(
         query.order_by(SensorOfflinePeriod.started_at.desc()).offset(offset).limit(limit)
     )
     return result.scalars().all(), total or 0
+
+
+async def periods_between(
+    session: AsyncSession,
+    *,
+    start: datetime,
+    end: datetime,
+    vehicle_id: uuid.UUID | None = None,
+    limit: int,
+) -> Sequence[SensorOfflinePeriod]:
+    """Offline periods of every sensor that started in [start, end), newest first."""
+    query = select(SensorOfflinePeriod).where(
+        SensorOfflinePeriod.started_at >= start, SensorOfflinePeriod.started_at < end
+    )
+    if vehicle_id is not None:
+        query = query.where(SensorOfflinePeriod.vehicle_id == vehicle_id)
+    result = await session.execute(
+        query.order_by(SensorOfflinePeriod.started_at.desc()).limit(limit)
+    )
+    return result.scalars().all()

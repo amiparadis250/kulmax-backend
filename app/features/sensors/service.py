@@ -287,3 +287,17 @@ async def list_offline_periods(
 async def sensor_of_vehicle(session: AsyncSession, vehicle_id: uuid.UUID) -> Sensor | None:
     """The truck's active sensor (truck page)."""
     return await repository.active_sensor_of_vehicle(session, vehicle_id)
+
+
+async def offline_periods_between(
+    session: AsyncSession,
+    *,
+    start: datetime,
+    end: datetime,
+    vehicle_id: uuid.UUID | None = None,
+    limit: int = 10_000,
+) -> Sequence[SensorOfflinePeriod]:
+    """Offline periods of every sensor that started in [start, end) (reports.md)."""
+    return await repository.periods_between(
+        session, start=start, end=end, vehicle_id=vehicle_id, limit=limit
+    )

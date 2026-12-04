@@ -6,6 +6,7 @@ A sale linked to an order moves that order's paid total in the same transaction
 
 import uuid
 from collections.abc import Sequence
+from datetime import date
 from decimal import Decimal
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,7 +19,7 @@ from app.core.time import business_today, utcnow
 from app.features.orders import service as orders_service
 from app.features.sales import repository
 from app.features.sales.events import SALE_RECORDED, SaleRecorded
-from app.features.sales.models import Sale
+from app.features.sales.models import PaymentMethod, Sale
 from app.features.sales.repository import SaleFilters
 from app.features.sales.schemas import PaymentClientOut, SaleCreate, SalePage, SaleRead, SaleUpdate
 from app.features.users import service as users_service
@@ -66,7 +67,7 @@ async def to_read(session: AsyncSession, sales: Sequence[Sale]) -> list[SaleRead
             payment_reference=s.payment_reference,
             note=s.note,
             recorded_by=s.recorded_by,
-            recorded_by_name=names.get(s.recorded_by, "—"),
+            recorded_by_name=names.get(s.recorded_by, "â€”"),
             edited_at=s.edited_at,
             edited_by_name=names.get(s.edited_by) if s.edited_by else None,
             created_at=s.created_at,
@@ -221,3 +222,27 @@ async def update_sale(
     sale.edited_at = utcnow()
     await session.commit()
     return await get_sale(session, sale.id)
+
+
+async def sales_between(
+    session: AsyncSession,
+    *,
+    date_from: date,
+    date_to: date,
+    vehicle_id: uuid.UUID | None = None,
+    payment_method: PaymentMethod | None = None,
+    limit: int = 10_000,
+) -> list[SaleRead]:
+    """Every sale dated in [date_from, date_to], newest first (reports.md)."""
+    sales, _, _ = await repository.list_sales(
+        session,
+        SaleFilters(
+            date_from=date_from,
+            date_to=date_to,
+            vehicle_id=vehicle_id,
+            payment_method=payment_method,
+        ),
+        offset=0,
+        limit=limit,
+    )
+    return await to_read(session, sales)

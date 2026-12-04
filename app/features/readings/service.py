@@ -240,3 +240,29 @@ async def latest(session: AsyncSession) -> list[LatestReadingRead]:
             )
         )
     return out
+
+
+async def temperature_buckets(
+    session: AsyncSession,
+    vehicle_id: uuid.UUID,
+    *,
+    start: datetime,
+    end: datetime,
+    size: timedelta | None,
+    origin: datetime,
+    limit: int = 20_000,
+) -> list[tuple[datetime, float, float, float, int]]:
+    """Min / avg / max / count of the truck's readings per bucket (reports.md); avg to 0.1 °C."""
+    rows = await repository.temperature_buckets(
+        session,
+        vehicle_id=vehicle_id,
+        start=start,
+        end=end,
+        size=size,
+        origin=origin,
+        limit=limit,
+    )
+    return [
+        (at, float(low), round(float(mean), 1), float(high), int(count))
+        for at, low, mean, high, count in rows
+    ]

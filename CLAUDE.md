@@ -137,7 +137,9 @@ Client-portal fixtures in `tests/features/clients/conftest.py`: `make_client(...
 | sales | implemented, linked to orders, correctable (Phase 3) |
 | vehicles | truck list only (Phase 3; no limits: they live on orders); sensors etc. Phase 4 |
 | notifications | staff dashboard feed + queued client emails (Phase 2–3); sending / WhatsApp / log: Phase 6 |
-| sensors, readings, incidents, reports, dashboard | spec draft, skeleton only |
+| sensors, readings, incidents | implemented (Phase 4) |
+| reports | implemented (JSON; CSV built in the app) |
+| dashboard | spec draft, skeleton only |
 
 Build order (integration brief, docs/integration/): 1 auth + clients + inquiries (done) → 2 orders + order_messages (done, no dispatch) → 3 sales linked to orders + truck list (done) →
 4 sensors, readings, incidents → 5 dispatch + delivery → 6 notifications, dashboard, reports, settings.

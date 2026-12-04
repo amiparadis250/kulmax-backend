@@ -8,7 +8,7 @@ type; it stays open until a person resolves it.
 
 import uuid
 from collections.abc import Sequence
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -302,3 +302,25 @@ async def resolve(
     await session.commit()
     await events.publish(INCIDENT_RESOLVED, IncidentChanged(incident_id=incident.id, by=user.id))
     return await get_incident(session, incident.id)
+
+
+async def incidents_between(
+    session: AsyncSession,
+    *,
+    start: datetime,
+    end: datetime,
+    incident_type: IncidentType | None = None,
+    statuses: Sequence[IncidentStatus] = (),
+    vehicle_id: uuid.UUID | None = None,
+    limit: int = 10_000,
+) -> list[IncidentRead]:
+    """Incidents opened in [start, end), newest first (reports.md)."""
+    rows, _ = await repository.list_incidents(
+        session,
+        IncidentFilters(
+            statuses=statuses, type=incident_type, vehicle_id=vehicle_id, start=start, end=end
+        ),
+        offset=0,
+        limit=limit,
+    )
+    return await to_read(session, rows)

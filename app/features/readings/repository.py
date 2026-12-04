@@ -2,9 +2,10 @@
 
 import uuid
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
+from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import func, literal, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -76,3 +77,35 @@ async def latest_for_vehicles(
         )
     )
     return {r.vehicle_id: r for r in result.scalars().all() if r.vehicle_id is not None}
+
+
+async def temperature_buckets(
+    session: AsyncSession,
+    *,
+    vehicle_id: uuid.UUID,
+    start: datetime,
+    end: datetime,
+    size: timedelta | None,
+    origin: datetime,
+    limit: int,
+) -> Sequence[tuple[datetime, Decimal, Decimal, Decimal, int]]:
+    """(bucket_start, min, avg, max, count) per bucket of `size` (None: one per reading)."""
+    window = (
+        Reading.vehicle_id == vehicle_id,
+        Reading.measured_at >= start,
+        Reading.measured_at < end,
+    )
+    temp = Reading.temperature_c
+    if size is None:
+        query = select(Reading.measured_at, temp, temp, temp, literal(1)).where(*window)
+        query = query.order_by(Reading.measured_at)
+    else:
+        bucket = func.date_bin(size, Reading.measured_at, origin).label("bucket")
+        query = (
+            select(bucket, func.min(temp), func.avg(temp), func.max(temp), func.count())
+            .where(*window)
+            .group_by(bucket)
+            .order_by(bucket)
+        )
+    result = await session.execute(query.limit(limit))
+    return [(at, low, mean, high, count) for at, low, mean, high, count in result.all()]
