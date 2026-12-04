@@ -98,6 +98,7 @@ uv run python tasks.py migrate            # alembic upgrade head
 uv run python tasks.py makemigration "add vehicles"   # autogenerate; always review the file
 uv run python tasks.py seed-admin --email admin@kulmax.rw --full-name "Admin"
 uv run python tasks.py seed-demo          # dev only: admin/staff/accountant@demo.kulmax.rw + 2 clients (SEED_DEMO_PASSWORD)
+uv run python tasks.py seed-sample        # sample staff, clients, trucks, orders, sales, readings (@sample.kulmax.rw; --confirm-production on the server)
 uv run python tasks.py dev                # API on :8000, docs at /docs (or: python run.py)
 uv run python tasks.py worker             # scheduled jobs
 uv run python tasks.py test               # pytest (wipes + migrates TEST_DATABASE_URL, must end _test)

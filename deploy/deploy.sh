@@ -31,6 +31,9 @@ echo "==> Migrating the database"
 
 echo "==> Starting"
 "${COMPOSE[@]}" up -d --remove-orphans
+# Recreate Caddy so an edited Caddyfile is always picked up (a running container can keep
+# seeing the old file). Takes about a second; certificates stay in the caddy_data volume.
+"${COMPOSE[@]}" up -d --force-recreate --no-deps caddy
 
 echo "==> Removing unused images"
 docker image prune -f >/dev/null

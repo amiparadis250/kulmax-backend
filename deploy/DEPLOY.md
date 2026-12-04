@@ -75,6 +75,16 @@ docker compose -f docker-compose.prod.yml exec api \
 Sign in at https://app.kulmaxapp.tech, then create the other staff accounts in Users. You can
 then empty `SEED_ADMIN_PASSWORD` in `.env`.
 
+### 1.5b Sample data (optional, for trying it out)
+Creates sample staff (one per role), 6 clients, 5 trucks with sensors, 15 orders in every
+status, payments, readings and one incident. All marked "Sample" / `@sample.kulmax.rw` /
+plates `RAS 9xx S`. It stays in the database (lists, totals, reports); run it once.
+```bash
+docker compose -f docker-compose.prod.yml exec api   python tasks.py seed-sample --confirm-production --password 'ChooseAPassword1'
+```
+Sign in as `admin@sample.kulmax.rw`, `dispatcher@...` or `accountant@...` (staff app), or
+`freshfoods@sample.kulmax.rw` (portal), with that password.
+
 ### 1.6 Backups (daily at 02:00 Kigali time)
 ```bash
 timedatectl | grep "Time zone"

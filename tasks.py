@@ -13,6 +13,7 @@ Tasks:
   makemigration "message"   alembic revision --autogenerate
   seed-admin  create the first admin user (see --help)
   seed-demo   development only: demo staff per role + demo clients (SEED_DEMO_PASSWORD)
+  seed-sample sample staff, clients, trucks, orders, sales, readings (see app/sample_data.py)
   simulate-gateway  development only: drive demo trucks, post gateway readings (see --help)
 """
 
@@ -36,6 +37,7 @@ TASKS: dict[str, list[list[str]]] = {
     "makemigration": [[PY, "-m", "alembic", "revision", "--autogenerate", "-m"]],
     "seed-admin": [[PY, "-m", "app.features.users.cli", "seed-admin"]],
     "seed-demo": [[PY, "-m", "app.features.users.cli", "seed-demo"]],
+    "seed-sample": [[PY, "-m", "app.sample_data"]],
     "simulate-gateway": [[PY, "scripts/simulate_gateway.py"]],
 }
 
