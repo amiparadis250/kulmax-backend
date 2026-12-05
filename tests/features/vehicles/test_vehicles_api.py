@@ -44,6 +44,26 @@ async def test_create_is_validated(client: AsyncClient, admin: User, body: dict[
     assert (await client.post(URL, json=body, headers=auth_headers(admin))).status_code == 422
 
 
+async def test_capacity_is_set_changed_and_cleared(client: AsyncClient, admin: User) -> None:
+    headers = auth_headers(admin)
+    r = await client.post(
+        URL, json={"plate": "RAE451B", "type": "cold_chain", "capacity_kg": 3500}, headers=headers
+    )
+    assert r.status_code == 201, r.text
+    truck = r.json()
+    assert truck["capacity_kg"] == 3500
+    assert (await _create(client, admin, "RAD100A", "other"))["capacity_kg"] is None
+
+    url = f"{URL}/{truck['id']}"
+    assert (await client.patch(url, json={"capacity_kg": 5000}, headers=headers)).json()[
+        "capacity_kg"
+    ] == 5000
+    assert (await client.patch(url, json={"capacity_kg": 0}, headers=headers)).status_code == 422
+    cleared = await client.patch(url, json={"capacity_kg": None}, headers=headers)
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["capacity_kg"] is None
+
+
 async def test_every_role_lists_and_filters(
     client: AsyncClient, admin: User, make_user: MakeUser
 ) -> None:

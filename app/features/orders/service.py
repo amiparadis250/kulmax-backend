@@ -7,7 +7,7 @@ commit. See docs/specs/orders.md (Phase 2: no dispatch / delivery yet).
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -842,6 +842,28 @@ async def references_by_ids(session: AsyncSession, ids: set[uuid.UUID]) -> dict[
 async def carried_order(session: AsyncSession, vehicle_id: uuid.UUID) -> Order | None:
     """The order this truck is carrying now: its latest `dispatched` order (None when empty)."""
     return await repository.carried_by_vehicle(session, vehicle_id)
+
+
+async def order_on_trip_at(
+    session: AsyncSession, vehicle_id: uuid.UUID, at: datetime
+) -> Order | None:
+    """The order this truck was carrying at `at` (readings are matched to orders by time)."""
+    return await repository.on_trip_at(session, vehicle_id, at)
+
+
+async def backdate_dispatch_for_sample(
+    session: AsyncSession, order_id: uuid.UUID, at: datetime
+) -> None:
+    """Sample data only (app/sample_data.py): the sample trucks have been on the road for a few
+    hours, so their readings belong to the trip (readings are matched to orders by time)."""
+    order = await get_order(session, order_id)
+    order.dispatched_at = at
+    await session.commit()
+
+
+async def dispatched_cold_chain_orders(session: AsyncSession) -> Sequence[Order]:
+    """Cold-chain orders on the road now, with their truck (the no-data check)."""
+    return await repository.dispatched_cold_chain(session)
 
 
 async def orders_for_vehicle(

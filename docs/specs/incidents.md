@@ -1,5 +1,51 @@
 # Incidents
-Status: draft
+Status: Phase 5 in progress (2026-12-05)
+
+## Phase 5b: time-based rules (owner "go with defaults", 2026-12-05); overrides what follows
+Evaluated per new reading that carries a **cold-chain order** on a **monitored** truck (oldest
+first). Each rule needs the condition to hold **continuously**, reading after reading on the same
+trip, for its time; one reading the other way (or a reading without the value) breaks the streak.
+
+| Type | Condition | Default | Peak |
+|---|---|---|---|
+| `high` | temperature > order max | 3 min | highest |
+| `low` | temperature < order min | 3 min | lowest |
+| `door_open` (new) | `door_open = true` | 5 min | — |
+| `cooling_off` (new) | `cooling_on = false` | 2 min | — |
+| `offline` (No data) | worker job, unchanged | 5 min; 10 min after dispatch | — |
+
+- The streak starts at its first reading (`first_reading_id`); `opened_at` = the reading that
+  completes the time. Limits are required only for high / low.
+- Still bad while unresolved: the open incident takes the reading (`latest_reading_id`, peak).
+- **Recovered:** a reading back to normal sets `recovered_at` on that type's unresolved incident
+  and publishes `incident.recovered` (WhatsApp "back in range" in Phase 6). Bad again before
+  anyone resolves it: `recovered_at` is cleared. A person still resolves every incident.
+- **Delivery:** when the order becomes `delivered`, its unresolved `offline` (No data) incident is
+  resolved automatically (note "Closed automatically: the order was delivered"; no user). Other
+  types stay for a person.
+- **Settings** (`incident_settings`, one row, admin): `out_of_range_minutes` 3,
+  `no_data_minutes` 5, `first_data_minutes` 10, `door_open_minutes` 5, `cooling_off_minutes` 2;
+  each 1–120. `GET` / `PUT /api/v1/ops/incidents/settings` (admin; PUT sends only what changes).
+- Events: `incident.recovered` {incident_id, type, vehicle_id, order_id}.
+
+## Phase 5 contract (2026-12-05): no sensors; overrides everything below where they differ
+- Incidents are keyed by **truck and order**: `sensor_id` and `offline_period_id` are dropped.
+  At most one unresolved incident per (truck, type): partial unique index on
+  `(vehicle_id, type) WHERE status <> 'resolved'`.
+- High / low: evaluated only for readings that carry an `order_id` of a cold-chain order with
+  limits, on a monitored truck. Blip filter unchanged for now: the reading and the truck's
+  previous reading out of limit in the same direction. (Time-based thresholds and settings:
+  next slice.)
+- **No data** (type stays `offline` in the API; the app shows "No data"): a worker job every
+  60 s checks each **dispatched cold-chain** order on a monitored truck. It opens a `offline`
+  incident when the truck's newest reading since dispatch is older than **5 minutes**, or when
+  nothing has arrived **10 minutes** after dispatch. One event per run (`grouped: true`).
+- New column `recovered_at` (timestamptz, nullable): set when data arrives again (offline) after
+  the incident opened. The incident still needs a person to resolve it.
+- Delivery closes nothing automatically yet (next slice: auto-resolve open no-data incidents).
+- `IncidentRead` drops `sensor_id` and `offline_period_id`, adds `recovered_at`.
+- Events: `incidents.opened` items drop `sensor_id`. Consumes `reading.recorded` only (the
+  sensors' offline event is gone).
 
 ## Phase 4 contract (2026-12-02), pending "go": overrides the sections below where they differ
 - **Limits come from the order the truck is carrying** (owner decision 2026-11-30): the

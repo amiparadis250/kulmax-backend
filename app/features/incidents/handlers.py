@@ -3,8 +3,8 @@
 from app.core import events
 from app.core.db import handler_session
 from app.features.incidents import service
+from app.features.orders.events import ORDER_STATUS_CHANGED, OrderStatusChanged
 from app.features.readings.events import READING_RECORDED, ReadingRecorded
-from app.features.sensors.events import SENSORS_OFFLINE_DETECTED, SensorsOfflineDetected
 
 
 @events.subscribe(READING_RECORDED)
@@ -13,7 +13,7 @@ async def on_reading(event: ReadingRecorded) -> None:
         await service.evaluate_reading(session, event)
 
 
-@events.subscribe(SENSORS_OFFLINE_DETECTED)
-async def on_offline(event: SensorsOfflineDetected) -> None:
+@events.subscribe(ORDER_STATUS_CHANGED)
+async def on_order_status(event: OrderStatusChanged) -> None:
     async with handler_session() as session:
-        await service.open_offline(session, event)
+        await service.close_no_data_on_delivery(session, event)

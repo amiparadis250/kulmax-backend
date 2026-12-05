@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated
 
-from pydantic import AfterValidator, BaseModel, ConfigDict
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from app.features.vehicles.models import VehicleType
 
@@ -18,6 +18,7 @@ def normalize_plate(value: str) -> str:
 
 
 Plate = Annotated[str, AfterValidator(normalize_plate)]
+CapacityKg = Annotated[int, Field(gt=0, le=100_000)]
 
 
 class _In(BaseModel):
@@ -27,6 +28,7 @@ class _In(BaseModel):
 class VehicleCreate(_In):
     plate: Plate
     type: VehicleType
+    capacity_kg: CapacityKg | None = None
     in_service: bool = True
 
 
@@ -35,6 +37,7 @@ class VehicleUpdate(_In):
 
     plate: Plate | None = None
     type: VehicleType | None = None
+    capacity_kg: CapacityKg | None = None
     in_service: bool | None = None
     is_active: bool | None = None
 
@@ -49,6 +52,7 @@ class VehicleRead(BaseModel):
     id: uuid.UUID
     plate: str
     type: VehicleType
+    capacity_kg: int | None
     in_service: bool
     is_active: bool
     created_at: datetime

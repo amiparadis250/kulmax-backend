@@ -43,6 +43,15 @@ async def names_by_ids(session: AsyncSession, user_ids: set[uuid.UUID]) -> dict[
     return {user.id: user.full_name for user in await repository.get_many(session, user_ids)}
 
 
+async def alert_recipients(session: AsyncSession) -> list[User]:
+    """Who gets staff WhatsApp alerts: active admins and dispatchers with a phone
+    (notifications.md, Phase 6a)."""
+    users, _ = await repository.list_users(
+        session, offset=0, limit=500, role=None, is_active=True, search=None
+    )
+    return [u for u in users if u.phone and u.role in (Role.ADMIN, Role.STAFF)]
+
+
 async def list_users(
     session: AsyncSession,
     params: PageParams,

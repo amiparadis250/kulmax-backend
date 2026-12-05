@@ -8,7 +8,7 @@ from app.core.time import utcnow
 from app.features.tracking.service import bearing_deg, distance_m
 from app.features.users.models import User
 from tests.conftest import MakeUser, auth_headers
-from tests.fleet import make_sensor, make_truck, minutes_ago, payload, reading, send
+from tests.fleet import make_api_key, make_truck, minutes_ago, payload, reading, send
 
 LATEST = "/api/v1/ops/tracking/latest"
 ROUTE = "/api/v1/ops/tracking/route"
@@ -24,8 +24,8 @@ def test_geometry() -> None:
 async def test_latest_position_heading_and_no_going_back(
     client: AsyncClient, admin: User, staff: User
 ) -> None:
-    truck = await make_truck(client, admin)
-    _, token = await make_sensor(client, admin, truck)
+    await make_truck(client, admin)
+    token = await make_api_key(client, admin)
     h = auth_headers(staff)
 
     await send(client, token, payload([reading(minutes_ago(10), lat=-1.9441, lng=30.0619)]))
@@ -49,8 +49,8 @@ async def test_latest_position_heading_and_no_going_back(
 
 
 async def test_stale_after_ten_minutes(client: AsyncClient, admin: User, staff: User) -> None:
-    truck = await make_truck(client, admin)
-    _, token = await make_sensor(client, admin, truck)
+    await make_truck(client, admin)
+    token = await make_api_key(client, admin)
     await send(client, token, payload([reading(minutes_ago(25))]))
     assert (await client.get(LATEST, headers=auth_headers(staff))).json()[0]["stale"] is True
 
@@ -59,7 +59,7 @@ async def test_route_history(
     client: AsyncClient, admin: User, staff: User, make_user: MakeUser
 ) -> None:
     truck = await make_truck(client, admin)
-    _, token = await make_sensor(client, admin, truck)
+    token = await make_api_key(client, admin)
     await send(
         client, token, payload([reading(minutes_ago(m), lat=-1.9 - m / 1000) for m in (20, 15, 10)])
     )
@@ -81,7 +81,7 @@ async def test_retired_trucks_leave_the_map(
     client: AsyncClient, admin: User, session: AsyncSession
 ) -> None:
     truck = await make_truck(client, admin)
-    _, token = await make_sensor(client, admin, truck)
+    token = await make_api_key(client, admin)
     await send(client, token, payload([reading(minutes_ago(1))]))
     await client.patch(
         f"/api/v1/ops/vehicles/{truck}", json={"is_active": False}, headers=auth_headers(admin)

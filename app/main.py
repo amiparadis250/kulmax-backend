@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import DEFAULT_DATABASE_URL, DEFAULT_JWT_SECRET, Settings, get_settings
 from app.core.db import get_session
 from app.core.errors import AppError, ErrorResponse, register_error_handlers
+from app.features.api_keys.router_ops import router as api_keys_ops
 from app.features.auth.router_ops import router as auth_ops
 from app.features.clients.router_client import router as clients_client
 from app.features.clients.router_ops import router as clients_ops
@@ -32,7 +33,6 @@ from app.features.readings.router_ops import router as readings_ops
 from app.features.reports.router_ops import router as reports_ops
 from app.features.sales.router_client import router as sales_client
 from app.features.sales.router_ops import router as sales_ops
-from app.features.sensors.router_ops import router as sensors_ops
 from app.features.tracking.router_ops import router as tracking_ops
 from app.features.users.router_ops import router as users_ops
 from app.features.vehicles.router_ops import router as vehicles_ops
@@ -46,7 +46,7 @@ OPS_ROUTERS: tuple[APIRouter, ...] = (
     users_ops,
     clients_ops,
     vehicles_ops,
-    sensors_ops,
+    api_keys_ops,
     readings_ops,
     tracking_ops,
     incidents_ops,

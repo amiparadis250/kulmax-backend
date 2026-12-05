@@ -1,6 +1,6 @@
 """Business rules for `vehicles`; the only module other features may call.
 
-See docs/specs/vehicles.md (Phase 3: the truck list; Phase 4 adds sensors and monitoring).
+See docs/specs/vehicles.md.
 """
 
 import uuid
@@ -12,7 +12,7 @@ from app.core.errors import BusinessRuleError, ConflictError, NotFoundError
 from app.core.pagination import PageParams
 from app.features.vehicles import repository
 from app.features.vehicles.models import Vehicle, VehicleType
-from app.features.vehicles.schemas import VehicleCreate, VehicleUpdate
+from app.features.vehicles.schemas import VehicleCreate, VehicleUpdate, normalize_plate
 
 
 def _plate_taken() -> ConflictError:
@@ -36,6 +36,17 @@ async def ensure_vehicle_selectable(session: AsyncSession, vehicle_id: uuid.UUID
     if not vehicle.is_active:
         raise BusinessRuleError("This vehicle is no longer in use", code="vehicle_inactive")
     return vehicle
+
+
+async def active_vehicle_by_plate(session: AsyncSession, plate: str) -> Vehicle | None:
+    """The active truck with this plate, written any way (`RAE 451 B`, `rae451b`); else None.
+    Readings from the hardware gateway are matched to trucks this way (readings.md)."""
+    try:
+        normalised = normalize_plate(plate)
+    except ValueError:
+        return None
+    vehicle = await repository.get_by_plate(session, normalised)
+    return vehicle if vehicle is not None and vehicle.is_active else None
 
 
 async def plates_by_ids(
@@ -73,7 +84,13 @@ async def list_vehicles(
 async def create_vehicle(session: AsyncSession, data: VehicleCreate) -> Vehicle:
     if await repository.get_by_plate(session, data.plate) is not None:
         raise _plate_taken()
-    vehicle = Vehicle(plate=data.plate, type=data.type, in_service=data.in_service, is_active=True)
+    vehicle = Vehicle(
+        plate=data.plate,
+        type=data.type,
+        capacity_kg=data.capacity_kg,
+        in_service=data.in_service,
+        is_active=True,
+    )
     session.add(vehicle)
     await session.commit()
     return await get_vehicle(session, vehicle.id)
@@ -84,7 +101,8 @@ async def update_vehicle(
 ) -> Vehicle:
     vehicle = await get_vehicle(session, vehicle_id)
     changes = data.model_dump(exclude_unset=True)
-    nulls = [name for name, value in changes.items() if value is None]
+    # `capacity_kg: null` clears the capacity; every other field must keep a value.
+    nulls = [name for name, value in changes.items() if value is None and name != "capacity_kg"]
     if nulls:
         raise BusinessRuleError(
             "Request validation failed",

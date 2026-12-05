@@ -1,6 +1,11 @@
 # Reports
 Status: implemented (JSON; CSV is built by the operations app from the rows)
 
+## Phase 5 note (2026-12-05)
+`/reports/offline-periods` is built from **No data** incidents (type `offline`): start =
+`opened_at`, end = `recovered_at` (still open → counts until now). Rows carry the incident id
+instead of a sensor id.
+
 ## Purpose
 Read-only aggregations with date filters and CSV export, for admins. Owns no
 tables; reads only through other features' services.

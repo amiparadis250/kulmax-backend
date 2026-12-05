@@ -27,6 +27,13 @@ x-backend: &backend
     EMAIL_FROM: ${EMAIL_FROM:-}
     SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
     BUSINESS_TIMEZONE: Africa/Kigali
+    STAFF_APP_URL: ${STAFF_APP_URL:-https://app.kulmaxapp.tech}
+    # WhatsApp alerts through the `openwa` container below (fake = log only, nothing sent).
+    WHATSAPP_BACKEND: ${WHATSAPP_BACKEND:-fake}
+    OPENWA_URL: ${OPENWA_URL:-http://openwa:2785}
+    OPENWA_API_KEY: ${OPENWA_API_KEY:-}
+    OPENWA_SESSION: ${OPENWA_SESSION:-kulmax}
+    WHATSAPP_SEND_GAP_SECONDS: ${WHATSAPP_SEND_GAP_SECONDS:-4}
     WEB_CONCURRENCY: ${API_WORKERS:-2}   # Uvicorn worker processes (api only)
   depends_on:
     db:
@@ -72,11 +79,11 @@ services:
     restart: unless-stopped
     logging: *logging
 
-  # FastAPI (api.kulmaxapp.tech): /api/v1 and the sensor gateway ingest. Migrations: deploy.sh.
+  # FastAPI (api.kulmaxapp.tech): /api/v1 and the hardware gateway ingest. Migrations: deploy.sh.
   api:
     <<: *backend
 
-  # Scheduled jobs (offline-sensor check every minute, nightly clean-ups). Exactly ONE.
+  # Scheduled jobs (no-data check, WhatsApp queue + reminders, WhatsApp session check). Exactly ONE.
   worker:
     <<: *backend
     command: ["python", "-m", "app.worker"]
@@ -99,9 +106,27 @@ services:
       timeout: 5s
       retries: 10
 
-  # WhatsApp (OpenWA) is added with the alerts work (Phase 6), see DEPLOY.md.
+  # WhatsApp gateway for staff alerts (OpenWA, https://github.com/rmyndharis/OpenWA). Not public:
+  # the worker reaches it as http://openwa:2785; its dashboard (QR code) only on the server's own
+  # 127.0.0.1:2785, through an SSH tunnel (DEPLOY.md, "WhatsApp alerts").
+  openwa:
+    image: ghcr.io/rmyndharis/openwa:${OPENWA_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    logging: *logging
+    ports:
+      - "127.0.0.1:2785:2785"
+    environment:
+      NODE_ENV: production
+      API_MASTER_KEY: ${OPENWA_API_KEY:?set OPENWA_API_KEY in .env}
+      ENGINE_TYPE: whatsapp-web.js     # lower ban risk than baileys; use a dedicated SIM
+      DATABASE_TYPE: sqlite            # OpenWA's own small database, inside the volume
+      SERVE_DASHBOARD: "true"
+    volumes:
+      - openwa_data:/app/data          # WhatsApp session: keep it, or the QR must be scanned again
+    mem_limit: 1g
 
 volumes:
   pg_data:
+  openwa_data:
   caddy_data:
   caddy_config:

@@ -1,6 +1,10 @@
 # Tracking (GPS)
 Status: agreed for Phase 4 (2026-12-02), pending "go"
 
+## Phase 5 contract (2026-12-05)
+`positions` drops `sensor_id`; unique `(vehicle_id, measured_at)`; `vehicle_id` required.
+`record_positions(session, vehicle_id, points)`. Everything else unchanged.
+
 ## Purpose
 Where each truck is: positions that arrive inside gateway readings (no separate GPS feed), the
 latest position per truck for the live map, and route history. No Google paid APIs here

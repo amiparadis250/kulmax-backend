@@ -9,25 +9,61 @@ from sqlalchemy import func, literal, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.features.readings.models import Reading
+from app.features.readings.models import IngestUnmatched, Reading
 
 
 async def insert_new(session: AsyncSession, values: dict[str, object]) -> uuid.UUID | None:
-    """Insert one reading; None when (sensor, measured_at) already exists (gateway retry)."""
+    """Insert one reading; None when (truck, measured_at) already exists (gateway retry)."""
     result = await session.execute(
         insert(Reading)
         .values(id=uuid.uuid4(), **values)
-        .on_conflict_do_nothing(constraint="uq_readings_sensor_measured_at")
+        .on_conflict_do_nothing(constraint="uq_readings_vehicle_measured_at")
         .returning(Reading.id)
     )
     return result.scalar_one_or_none()
+
+
+async def existing_times(
+    session: AsyncSession, vehicle_id: uuid.UUID, times: Sequence[datetime]
+) -> set[datetime]:
+    """Which of these `measured_at` the truck already has (test keys count duplicates this way)."""
+    if not times:
+        return set()
+    result = await session.execute(
+        select(Reading.measured_at).where(
+            Reading.vehicle_id == vehicle_id, Reading.measured_at.in_(list(times))
+        )
+    )
+    return set(result.scalars().all())
+
+
+def add_unmatched(session: AsyncSession, row: IngestUnmatched) -> None:
+    session.add(row)
+
+
+async def list_unmatched(session: AsyncSession, limit: int) -> Sequence[IngestUnmatched]:
+    result = await session.execute(
+        select(IngestUnmatched).order_by(IngestUnmatched.received_at.desc()).limit(limit)
+    )
+    return result.scalars().all()
+
+
+async def newest_since(
+    session: AsyncSession, vehicle_id: uuid.UUID, since: datetime
+) -> datetime | None:
+    """The truck's newest `measured_at` at or after `since` (the no-data check)."""
+    return await session.scalar(
+        select(func.max(Reading.measured_at)).where(
+            Reading.vehicle_id == vehicle_id, Reading.measured_at >= since
+        )
+    )
 
 
 async def list_readings(
     session: AsyncSession,
     *,
     vehicle_id: uuid.UUID | None,
-    sensor_id: uuid.UUID | None,
+    order_id: uuid.UUID | None,
     start: datetime | None,
     end: datetime | None,
     offset: int,
@@ -36,8 +72,8 @@ async def list_readings(
     query = select(Reading)
     if vehicle_id is not None:
         query = query.where(Reading.vehicle_id == vehicle_id)
-    if sensor_id is not None:
-        query = query.where(Reading.sensor_id == sensor_id)
+    if order_id is not None:
+        query = query.where(Reading.order_id == order_id)
     if start is not None:
         query = query.where(Reading.measured_at >= start)
     if end is not None:
@@ -49,10 +85,12 @@ async def list_readings(
     return result.scalars().all(), total or 0
 
 
-async def previous(session: AsyncSession, sensor_id: uuid.UUID, before: datetime) -> Reading | None:
+async def previous(
+    session: AsyncSession, vehicle_id: uuid.UUID, before: datetime
+) -> Reading | None:
     result = await session.execute(
         select(Reading)
-        .where(Reading.sensor_id == sensor_id, Reading.measured_at < before)
+        .where(Reading.vehicle_id == vehicle_id, Reading.measured_at < before)
         .order_by(Reading.measured_at.desc())
         .limit(1)
     )
@@ -76,7 +114,7 @@ async def latest_for_vehicles(
             (Reading.vehicle_id == newest.c.vehicle_id) & (Reading.measured_at == newest.c.at),
         )
     )
-    return {r.vehicle_id: r for r in result.scalars().all() if r.vehicle_id is not None}
+    return {r.vehicle_id: r for r in result.scalars().all()}
 
 
 async def temperature_buckets(

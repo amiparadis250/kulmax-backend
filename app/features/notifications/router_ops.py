@@ -1,32 +1,39 @@
-"""Staff notifications, mounted under `/api/v1/ops`. Phase 2: the dashboard feed (the bell)."""
+"""Staff notifications, mounted under `/api/v1/ops`: the dashboard feed (the bell); admin: alert
+settings, WhatsApp status and the notification log (Phase 6a)."""
 
 import uuid
 
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import require_roles
+from app.core.auth import CurrentUser, require_roles
 from app.core.db import get_session
 from app.core.errors import ERROR_RESPONSES
 from app.core.pagination import Page, PageParams, page_params
-from app.core.roles import ALL_ROLES
+from app.core.roles import ADMINS, ALL_ROLES, Role
 from app.features.notifications import service
-from app.features.notifications.schemas import DashboardNotificationRead
+from app.features.notifications.models import Channel, DeliveryStatus
+from app.features.notifications.schemas import (
+    DashboardNotificationRead,
+    NotificationLogRead,
+    NotificationSettingsRead,
+    NotificationSettingsUpdate,
+    WhatsAppStatusRead,
+)
 
 router = APIRouter(prefix="/notifications", tags=["ops-notifications"], responses=ERROR_RESPONSES)
 
 
-@router.get(
-    "/feed",
-    response_model=Page[DashboardNotificationRead],
-    dependencies=[Depends(require_roles(*ALL_ROLES))],
-)
+@router.get("/feed", response_model=Page[DashboardNotificationRead])
 async def list_feed(
     params: PageParams = Depends(page_params),
     unread: bool | None = None,
+    user: CurrentUser = Depends(require_roles(*ALL_ROLES)),
     session: AsyncSession = Depends(get_session),
 ) -> Page[DashboardNotificationRead]:
-    entries, total = await service.list_feed(session, params, unread=unread)
+    entries, total = await service.list_feed(
+        session, params, unread=unread, operations=user.role != Role.ACCOUNTANT
+    )
     return Page(
         items=[DashboardNotificationRead.model_validate(e) for e in entries],
         total=total,
@@ -45,4 +52,45 @@ async def mark_read(
 ) -> DashboardNotificationRead:
     return DashboardNotificationRead.model_validate(
         await service.mark_feed_read(session, notification_id)
+    )
+
+
+ADMIN = [Depends(require_roles(*ADMINS))]
+
+
+@router.get("/settings", response_model=NotificationSettingsRead, dependencies=ADMIN)
+async def get_settings(session: AsyncSession = Depends(get_session)) -> NotificationSettingsRead:
+    return await service.get_settings_read(session)
+
+
+@router.put("/settings", response_model=NotificationSettingsRead, dependencies=ADMIN)
+async def update_settings(
+    data: NotificationSettingsUpdate, session: AsyncSession = Depends(get_session)
+) -> NotificationSettingsRead:
+    return await service.update_settings(session, data)
+
+
+@router.get("/whatsapp/status", response_model=WhatsAppStatusRead, dependencies=ADMIN)
+async def whatsapp_status(session: AsyncSession = Depends(get_session)) -> WhatsAppStatusRead:
+    """The OpenWA session status the worker last saw (checked every 5 minutes)."""
+    return await service.whatsapp_status(session)
+
+
+@router.get("/log", response_model=Page[NotificationLogRead], dependencies=ADMIN)
+async def notification_log(
+    params: PageParams = Depends(page_params),
+    channel: Channel | None = None,
+    status: DeliveryStatus | None = None,
+    incident_id: uuid.UUID | None = None,
+    session: AsyncSession = Depends(get_session),
+) -> Page[NotificationLogRead]:
+    """Every notification, newest first: WhatsApp attempts with status and error."""
+    rows, total = await service.list_log(
+        session, params, channel=channel, status=status, incident_id=incident_id
+    )
+    return Page(
+        items=[NotificationLogRead.model_validate(r) for r in rows],
+        total=total,
+        page=params.page,
+        limit=params.limit,
     )

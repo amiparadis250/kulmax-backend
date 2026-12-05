@@ -1,5 +1,12 @@
 # Sensors
-Status: draft
+Status: retired (2026-12-05)
+
+## Retired (owner decision 2026-12-05)
+Kulmax has no sensor registry. The hardware company pushes readings with one API key
+(api_keys.md) and Kulmax matches them to trucks by plate (readings.md, Phase 5 contract). The
+`sensors` and `sensor_offline_periods` tables, the `/ops/sensors` endpoints, device tokens and
+the offline-check job are removed. "Offline" is now the **No data** incident (incidents.md).
+The rest of this file is kept for history only.
 
 ## Phase 4 contract (2026-12-02), pending "go": overrides the sections below where they differ
 - Endpoints as below; `SensorRead` (frontend shape) adds `firmware`, `last_position_at`,

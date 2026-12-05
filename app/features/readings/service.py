@@ -1,8 +1,9 @@
 """Business rules for `readings`; the public interface of the feature. See docs/specs/readings.md.
 
-Ingest: authenticate the device → parse with the gateway adapter → store new readings (gateway
-retries are ignored) → store positions (`tracking`) → move the sensor's "last seen" (`sensors`) →
-commit → publish `reading.recorded` per new reading, oldest first (`incidents` evaluates them).
+Ingest (Phase 5, no sensors): check the API key → parse the gateway payload → match the plate to
+a truck → match each reading to the order the truck was carrying at that time → store readings
+and positions (gateway retries are ignored) → commit → publish `reading.recorded` per new
+reading, oldest first (`incidents` evaluates them). A test key does everything but store.
 """
 
 import logging
@@ -14,43 +15,61 @@ from decimal import Decimal
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import events
-from app.core.errors import AuthenticationError, BusinessRuleError
+from app.core.errors import BusinessRuleError
 from app.core.pagination import PageParams
 from app.core.time import utcnow
+from app.features.api_keys import service as api_keys_service
+from app.features.orders import service as orders_service
+from app.features.orders.models import Order
 from app.features.readings import repository
 from app.features.readings.adapters import KulmaxV1Payload, ReadingIn, parse_kulmax_v1
 from app.features.readings.events import READING_RECORDED, ReadingRecorded
-from app.features.readings.models import Reading
+from app.features.readings.models import IngestUnmatched, Reading
 from app.features.readings.schemas import (
     IngestResult,
     LatestReadingRead,
     ReadingRead,
     RejectedReading,
+    UnmatchedBatchRead,
 )
-from app.features.sensors import service as sensors_service
 from app.features.tracking import service as tracking_service
 from app.features.vehicles import service as vehicles_service
 from app.features.vehicles.models import VehicleType
-from app.features.vehicles.schemas import normalize_plate
 
 logger = logging.getLogger(__name__)
 FUTURE_TOLERANCE = timedelta(minutes=5)
 
 
-async def ingest(
-    session: AsyncSession, payload: KulmaxV1Payload, header_token: str | None
-) -> IngestResult:
-    device = await sensors_service.authenticate_device(
-        session, header_token or payload.device_token
-    )
-    parsed = parse_kulmax_v1(payload)
-    if parsed.device_id != device.device_id:
-        raise AuthenticationError(
-            "This token belongs to another device", code="invalid_device_token"
+class _OrderMatcher:
+    """Finds the order a truck was carrying at each reading's time; consecutive readings
+    usually share a trip, so the last match is tried first."""
+
+    def __init__(self, session: AsyncSession, vehicle_id: uuid.UUID) -> None:
+        self.session, self.vehicle_id = session, vehicle_id
+        self.last: Order | None = None
+
+    @staticmethod
+    def _covers(order: Order, at: datetime) -> bool:
+        return (
+            order.dispatched_at is not None
+            and order.dispatched_at <= at
+            and (order.delivered_at is None or at < order.delivered_at)
         )
-    await _warn_on_plate_mismatch(
-        session, device.vehicle_id, parsed.vehicle_plate, device.device_id
-    )
+
+    async def at(self, at: datetime) -> Order | None:
+        if self.last is not None and self._covers(self.last, at):
+            return self.last
+        order = await orders_service.order_on_trip_at(self.session, self.vehicle_id, at)
+        if order is not None:
+            self.last = order
+        return order
+
+
+async def ingest(
+    session: AsyncSession, payload: KulmaxV1Payload, api_key: str | None
+) -> IngestResult:
+    key = await api_keys_service.authenticate(session, api_key)
+    parsed = parse_kulmax_v1(payload)
 
     now = utcnow()
     rejected = [RejectedReading(index=i, reason=r) for i, r in parsed.rejected]
@@ -61,14 +80,72 @@ async def ingest(
         else:
             valid.append(item)
     valid.sort(key=lambda r: r.measured_at)
+    rejected.sort(key=lambda r: r.index)
 
-    new: list[tuple[uuid.UUID, ReadingIn]] = []
-    for item in valid:
+    truck = await vehicles_service.active_vehicle_by_plate(session, parsed.vehicle_plate)
+    if truck is None:
+        logger.warning(
+            "Readings for unknown plate %r from device %s (%s key)",
+            parsed.vehicle_plate,
+            parsed.device_id,
+            key.name,
+        )
+        if not key.is_test:
+            repository.add_unmatched(
+                session,
+                IngestUnmatched(
+                    plate=parsed.vehicle_plate[:20],
+                    device_id=parsed.device_id,
+                    reading_count=len(valid),
+                    first_measured_at=valid[0].measured_at if valid else None,
+                    last_measured_at=valid[-1].measured_at if valid else None,
+                    received_at=now,
+                ),
+            )
+        await session.commit()
+        return IngestResult(
+            accepted=0,
+            duplicates=0,
+            rejected=rejected,
+            positions=0,
+            unmatched_plate=True,
+            stored=not key.is_test,
+            vehicle_id=None,
+            orders=[],
+        )
+
+    matcher = _OrderMatcher(session, truck.id)
+    matched: list[tuple[ReadingIn, Order | None]] = [
+        (r, await matcher.at(r.measured_at)) for r in valid
+    ]
+    order_ids: list[uuid.UUID] = []
+    for _, order in matched:
+        if order is not None and order.id not in order_ids:
+            order_ids.append(order.id)
+    points = [r.position for r in valid if r.position is not None]
+
+    if key.is_test:
+        seen = await repository.existing_times(session, truck.id, [r.measured_at for r in valid])
+        await session.commit()  # only the key's last_used_at
+        return IngestResult(
+            accepted=len(valid) - len(seen),
+            duplicates=len(seen),
+            rejected=rejected,
+            positions=len(points),
+            unmatched_plate=False,
+            stored=False,
+            vehicle_id=truck.id,
+            orders=order_ids,
+        )
+
+    new: list[tuple[uuid.UUID, ReadingIn, Order | None]] = []
+    for item, order in matched:
         reading_id = await repository.insert_new(
             session,
             {
-                "sensor_id": device.sensor_id,
-                "vehicle_id": device.vehicle_id,
+                "vehicle_id": truck.id,
+                "order_id": order.id if order else None,
+                "device_id": parsed.device_id,
                 "temperature_c": Decimal(str(item.temperature_c)),
                 "measured_at": item.measured_at,
                 "received_at": now,
@@ -81,67 +158,39 @@ async def ingest(
             },
         )
         if reading_id is not None:
-            new.append((reading_id, item))
+            new.append((reading_id, item, order))
 
-    points = [r.position for r in valid if r.position is not None]
-    positions = await tracking_service.record_positions(
-        session, device.sensor_id, device.vehicle_id, points
-    )
-    back_online = None
-    if valid:
-        newest = valid[-1]
-        back_online = await sensors_service.mark_seen(
-            session,
-            device.sensor_id,
-            sensors_service.SeenUpdate(
-                newest_measured_at=newest.measured_at,
-                newest_position_at=max((p.measured_at for p in points), default=None),
-                firmware=parsed.firmware,
-                battery_pct=newest.battery_pct,
-                signal_dbm=newest.signal_dbm,
-                power_source=newest.power_source,
-            ),
-        )
+    positions = await tracking_service.record_positions(session, truck.id, points)
     await session.commit()
 
-    await sensors_service.publish_back_online(back_online)
-    for reading_id, item in new:
+    for reading_id, item, order in new:
         await events.publish(
             READING_RECORDED,
             ReadingRecorded(
                 reading_id=reading_id,
-                sensor_id=device.sensor_id,
-                vehicle_id=device.vehicle_id,
+                vehicle_id=truck.id,
+                order_id=order.id if order else None,
                 temperature_c=item.temperature_c,
                 measured_at=item.measured_at,
+                door_open=item.door_open,
+                cooling_on=item.cooling_on,
             ),
         )
     return IngestResult(
         accepted=len(new),
         duplicates=len(valid) - len(new),
-        rejected=sorted(rejected, key=lambda r: r.index),
+        rejected=rejected,
         positions=positions,
+        unmatched_plate=False,
+        stored=True,
+        vehicle_id=truck.id,
+        orders=order_ids,
     )
 
 
-async def _warn_on_plate_mismatch(
-    session: AsyncSession, vehicle_id: uuid.UUID | None, sent: str | None, device_id: str
-) -> None:
-    """The truck comes from the sensor registry; the plate in the payload is only checked."""
-    if not sent or vehicle_id is None:
-        return
-    registered = (await vehicles_service.plates_by_ids(session, {vehicle_id})).get(vehicle_id)
-    try:
-        sent_plate = normalize_plate(sent)
-    except ValueError:
-        sent_plate = sent
-    if registered and sent_plate != registered:
-        logger.warning(
-            "Device %s sent plate %r but is registered on %s; using the registry",
-            device_id,
-            sent,
-            registered,
-        )
+async def list_unmatched(session: AsyncSession, limit: int = 100) -> list[UnmatchedBatchRead]:
+    rows = await repository.list_unmatched(session, limit)
+    return [UnmatchedBatchRead.model_validate(r) for r in rows]
 
 
 # --- reading -----------------------------------------------------------------------------------
@@ -150,8 +199,9 @@ async def _warn_on_plate_mismatch(
 def to_read(r: Reading) -> ReadingRead:
     return ReadingRead(
         id=r.id,
-        sensor_id=r.sensor_id,
         vehicle_id=r.vehicle_id,
+        order_id=r.order_id,
+        device_id=r.device_id,
         temperature_c=float(r.temperature_c),
         measured_at=r.measured_at,
         received_at=r.received_at,
@@ -169,20 +219,20 @@ async def list_readings(
     params: PageParams,
     *,
     vehicle_id: uuid.UUID | None,
-    sensor_id: uuid.UUID | None,
+    order_id: uuid.UUID | None,
     start: datetime | None,
     end: datetime | None,
 ) -> tuple[Sequence[Reading], int]:
-    if vehicle_id is None and sensor_id is None:
+    if vehicle_id is None and order_id is None:
         raise BusinessRuleError(
-            "Choose a truck or a sensor",
+            "Choose a truck or an order",
             code="validation_error",
-            details={"fields": {"vehicle_id": "vehicle_id or sensor_id is required"}},
+            details={"fields": {"vehicle_id": "vehicle_id or order_id is required"}},
         )
     return await repository.list_readings(
         session,
         vehicle_id=vehicle_id,
-        sensor_id=sensor_id,
+        order_id=order_id,
         start=start,
         end=end,
         offset=params.offset,
@@ -191,17 +241,34 @@ async def list_readings(
 
 
 async def previous_reading(
-    session: AsyncSession, sensor_id: uuid.UUID, before: datetime
+    session: AsyncSession, vehicle_id: uuid.UUID, before: datetime
 ) -> Reading | None:
-    """The sensor's reading just before `before` (the incidents blip filter)."""
-    return await repository.previous(session, sensor_id, before)
+    """The truck's reading just before `before` (the incidents blip filter)."""
+    return await repository.previous(session, vehicle_id, before)
+
+
+async def last_measured_at(
+    session: AsyncSession, vehicle_id: uuid.UUID, since: datetime
+) -> datetime | None:
+    """The truck's newest reading time at or after `since` (the incidents no-data check)."""
+    return await repository.newest_since(session, vehicle_id, since)
+
+
+async def trip_readings(
+    session: AsyncSession, order_id: uuid.UUID, start: datetime, end: datetime
+) -> list[ReadingRead]:
+    """The order's readings in [start, end], oldest first (incidents' time-based rules)."""
+    rows, _ = await repository.list_readings(
+        session, vehicle_id=None, order_id=order_id, start=start, end=end, offset=0, limit=2000
+    )
+    return [to_read(r) for r in rows]
 
 
 async def readings_between(
     session: AsyncSession, vehicle_id: uuid.UUID, start: datetime, end: datetime
 ) -> list[ReadingRead]:
     rows, _ = await repository.list_readings(
-        session, vehicle_id=vehicle_id, sensor_id=None, start=start, end=end, offset=0, limit=2000
+        session, vehicle_id=vehicle_id, order_id=None, start=start, end=end, offset=0, limit=2000
     )
     return [to_read(r) for r in rows]
 
@@ -216,14 +283,12 @@ async def latest(session: AsyncSession) -> list[LatestReadingRead]:
     out: list[LatestReadingRead] = []
     for truck in trucks:
         reading = readings.get(truck.id)
-        sensor = await sensors_service.sensor_of_vehicle(session, truck.id)
         position = await tracking_service.latest_position(session, truck.id)
         out.append(
             LatestReadingRead(
                 vehicle_id=truck.id,
                 plate=truck.plate,
                 in_service=truck.in_service,
-                sensor_id=sensor.id if sensor else None,
                 temperature_c=float(reading.temperature_c) if reading else None,
                 measured_at=reading.measured_at if reading else None,
                 humidity_pct=reading.humidity_pct if reading else None,

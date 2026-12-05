@@ -1,13 +1,15 @@
 """Business rules for `incidents`; the public interface of the feature. See docs/specs/incidents.md.
 
-High / low: a reading outside the limits of the order the truck is carrying (owner decision
-2026-11-30: limits live on the order), confirmed by the previous reading being out the same way
-(blip filter). Offline: from the sensors' offline check. One unresolved incident per sensor and
-type; it stays open until a person resolves it.
+Phase 5 (no sensors): incidents belong to a truck and the order it carries. Phase 5b: each rule
+needs its condition to hold continuously, reading after reading on the same trip, for a set time
+(admin settings): too warm / too cold against the order's limits, door open, cooling off. No data
+comes from a worker job. One unresolved incident per truck and type; back to normal marks it
+recovered, and a person still resolves it.
 """
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 
@@ -21,31 +23,136 @@ from app.core.time import utcnow
 from app.features.incidents import repository
 from app.features.incidents.events import (
     INCIDENT_ACKNOWLEDGED,
+    INCIDENT_RECOVERED,
     INCIDENT_RESOLVED,
     INCIDENTS_OPENED,
     IncidentChanged,
+    IncidentRecovered,
     IncidentsOpened,
     OpenedItem,
 )
-from app.features.incidents.models import Incident, IncidentStatus, IncidentType
+from app.features.incidents.models import (
+    Incident,
+    IncidentSettings,
+    IncidentStatus,
+    IncidentType,
+)
 from app.features.incidents.repository import IncidentFilters
-from app.features.incidents.schemas import IncidentDetail, IncidentRead
+from app.features.incidents.schemas import (
+    IncidentDetail,
+    IncidentRead,
+    IncidentSettingsRead,
+    IncidentSettingsUpdate,
+)
 from app.features.orders import service as orders_service
-from app.features.orders.models import ServiceType
+from app.features.orders.events import OrderStatusChanged
+from app.features.orders.models import Order, ServiceType
 from app.features.readings import service as readings_service
 from app.features.readings.events import ReadingRecorded
-from app.features.sensors.events import SensorsOfflineDetected
+from app.features.readings.schemas import ReadingRead
 from app.features.tracking import service as tracking_service
 from app.features.users import service as users_service
 from app.features.vehicles import service as vehicles_service
 
+DELIVERED_NOTE = "Closed automatically: the order was delivered."
 
-def _direction(temp: float, low: float, high: float) -> IncidentType | None:
-    if temp > high:
-        return IncidentType.HIGH
-    if temp < low:
-        return IncidentType.LOW
-    return None  # equal to a limit is fine
+
+# --- settings ------------------------------------------------------------------------------------
+
+
+async def get_settings(session: AsyncSession) -> IncidentSettingsRead:
+    row = await repository.settings(session)
+    await session.commit()
+    return IncidentSettingsRead.model_validate(row)
+
+
+async def update_settings(
+    session: AsyncSession, data: IncidentSettingsUpdate
+) -> IncidentSettingsRead:
+    row = await repository.settings(session)
+    changes = data.model_dump(exclude_unset=True)
+    nulls = [name for name, value in changes.items() if value is None]
+    if nulls:
+        raise BusinessRuleError(
+            "Request validation failed",
+            code="validation_error",
+            details={"fields": dict.fromkeys(nulls, "Cannot be empty")},
+        )
+    for name, value in changes.items():
+        setattr(row, name, value)
+    await session.commit()
+    return IncidentSettingsRead.model_validate(row)
+
+
+# --- rules ---------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Sample:
+    temperature_c: float
+    door_open: bool | None
+    cooling_on: bool | None
+
+
+@dataclass(frozen=True)
+class _Rule:
+    """`bad` answers True (problem), False (normal) or None (the reading doesn't say)."""
+
+    type: IncidentType
+    minutes: int
+    bad: Callable[[_Sample], bool | None]
+
+
+def _rules(order: Order, settings: IncidentSettings) -> list[_Rule]:
+    rules: list[_Rule] = []
+    if order.min_temp_c is not None and order.max_temp_c is not None:
+        low, high = float(order.min_temp_c), float(order.max_temp_c)
+        # Equal to a limit is fine.
+        rules.append(
+            _Rule(
+                IncidentType.HIGH, settings.out_of_range_minutes, lambda r: r.temperature_c > high
+            )
+        )
+        rules.append(
+            _Rule(IncidentType.LOW, settings.out_of_range_minutes, lambda r: r.temperature_c < low)
+        )
+    rules.append(
+        _Rule(
+            IncidentType.DOOR_OPEN,
+            settings.door_open_minutes,
+            lambda r: None if r.door_open is None else r.door_open,
+        )
+    )
+    rules.append(
+        _Rule(
+            IncidentType.COOLING_OFF,
+            settings.cooling_off_minutes,
+            lambda r: None if r.cooling_on is None else not r.cooling_on,
+        )
+    )
+    return rules
+
+
+def _sample(r: ReadingRead | ReadingRecorded) -> _Sample:
+    return _Sample(temperature_c=r.temperature_c, door_open=r.door_open, cooling_on=r.cooling_on)
+
+
+def _streak(rule: _Rule, trip: Sequence[ReadingRead]) -> list[ReadingRead]:
+    """The run of bad readings that ends with the newest one (newest last)."""
+    run: list[ReadingRead] = []
+    for r in reversed(trip):
+        if rule.bad(_sample(r)) is not True:
+            break
+        run.append(r)
+    return list(reversed(run))
+
+
+def _worst(kind: IncidentType, temps: Sequence[float]) -> Decimal | None:
+    if kind == IncidentType.HIGH:
+        return Decimal(str(max(temps)))
+    if kind == IncidentType.LOW:
+        return Decimal(str(min(temps)))
+    return None
 
 
 async def _position(
@@ -55,98 +162,148 @@ async def _position(
     return (Decimal(str(pos.lat)), Decimal(str(pos.lng))) if pos else (None, None)
 
 
-async def evaluate_reading(session: AsyncSession, event: ReadingRecorded) -> Incident | None:
-    """Called for every new reading. Returns the incident opened, if any."""
-    if event.vehicle_id is None or not await vehicles_service.is_monitored(
-        session, event.vehicle_id
-    ):
-        return None
-    order = await orders_service.carried_order(session, event.vehicle_id)
-    if (
-        order is None
-        or order.service_type != ServiceType.COLD_CHAIN
-        or order.min_temp_c is None
-        or order.max_temp_c is None
-    ):
-        return None  # an empty truck (or other goods) has no limits to break
-    low, high = float(order.min_temp_c), float(order.max_temp_c)
-    kind = _direction(event.temperature_c, low, high)
-    if kind is None:
-        return None
-
-    existing = await repository.unresolved(session, event.sensor_id, kind)
-    if existing is not None:
-        # Still bad: keep the worst value and the latest reading on the open incident.
-        peak = float(existing.peak_temperature_c or event.temperature_c)
-        worse = (
-            event.temperature_c > peak if kind == IncidentType.HIGH else event.temperature_c < peak
-        )
-        if worse:
-            existing.peak_temperature_c = Decimal(str(event.temperature_c))
-        existing.latest_reading_id = event.reading_id
-        await session.commit()
-        return None
-
-    previous = await readings_service.previous_reading(session, event.sensor_id, event.measured_at)
-    if previous is None or _direction(float(previous.temperature_c), low, high) != kind:
-        return None  # blip filter: two in a row before an incident opens
-
-    lat, lng = await _position(session, event.vehicle_id)
-    pair = (float(previous.temperature_c), event.temperature_c)
-    incident = Incident(
-        sensor_id=event.sensor_id,
-        vehicle_id=event.vehicle_id,
-        order_id=order.id,
-        type=kind,
-        status=IncidentStatus.OPEN,
-        opened_at=event.measured_at,
-        first_reading_id=previous.id,
-        latest_reading_id=event.reading_id,
-        peak_temperature_c=Decimal(str(max(pair) if kind == IncidentType.HIGH else min(pair))),
-        limit_min_c=order.min_temp_c,
-        limit_max_c=order.max_temp_c,
-        lat=lat,
-        lng=lng,
+def _opened_item(incident: Incident) -> OpenedItem:
+    return OpenedItem(
+        incident_id=incident.id,
+        type=incident.type.value,
+        vehicle_id=incident.vehicle_id,
+        order_id=incident.order_id,
     )
-    session.add(incident)
-    await session.commit()
-    await events.publish(
-        INCIDENTS_OPENED,
-        IncidentsOpened(
-            items=[
-                OpenedItem(
-                    incident_id=incident.id,
-                    type=kind.value,
-                    vehicle_id=incident.vehicle_id,
-                    sensor_id=incident.sensor_id,
-                    order_id=incident.order_id,
-                )
-            ]
-        ),
+
+
+def _recovered_event(incident: Incident) -> IncidentRecovered:
+    return IncidentRecovered(
+        incident_id=incident.id,
+        type=incident.type.value,
+        vehicle_id=incident.vehicle_id,
+        order_id=incident.order_id,
     )
-    return incident
 
 
-async def open_offline(session: AsyncSession, event: SensorsOfflineDetected) -> list[Incident]:
-    """One offline incident per sensor found offline in a check run (unless one is unresolved)."""
+async def _cold_chain_order(session: AsyncSession, order_id: uuid.UUID | None) -> Order | None:
+    if order_id is None:
+        return None
+    try:
+        order = await orders_service.get_order(session, order_id)
+    except NotFoundError:
+        return None
+    return order if order.service_type == ServiceType.COLD_CHAIN else None
+
+
+async def evaluate_reading(session: AsyncSession, event: ReadingRecorded) -> list[Incident]:
+    """Called for every new reading, oldest first. Returns the incidents opened."""
+    unresolved = {
+        i.type: i for i in await repository.unresolved_for_vehicle(session, event.vehicle_id)
+    }
+    recovered: list[Incident] = []
+
+    # Data again: the truck's No data incident has recovered.
+    gap = unresolved.get(IncidentType.OFFLINE)
+    if gap is not None and gap.recovered_at is None and event.measured_at >= gap.opened_at:
+        gap.recovered_at = event.measured_at
+        recovered.append(gap)
+
     opened: list[Incident] = []
-    for item in event.items:
-        if item.vehicle_id is None:
+    order = await _cold_chain_order(session, event.order_id)
+    if order is not None and await vehicles_service.is_monitored(session, event.vehicle_id):
+        settings = await repository.settings(session)
+        rules = _rules(order, settings)
+        longest = max(rule.minutes for rule in rules)
+        trip = await readings_service.trip_readings(
+            session,
+            order.id,
+            event.measured_at - timedelta(minutes=longest + 15),
+            event.measured_at,
+        )
+        now = _sample(event)
+        for rule in rules:
+            state = rule.bad(now)
+            existing = unresolved.get(rule.type)
+            if state is False:
+                if existing is not None and existing.recovered_at is None:
+                    existing.recovered_at = event.measured_at
+                    recovered.append(existing)
+                continue
+            if state is None:
+                continue
+            if existing is not None:
+                # Still bad: the open incident takes the reading (and a worse peak).
+                existing.latest_reading_id = event.reading_id
+                existing.recovered_at = None
+                peak = _worst(
+                    rule.type,
+                    [event.temperature_c]
+                    + (
+                        []
+                        if existing.peak_temperature_c is None
+                        else [float(existing.peak_temperature_c)]
+                    ),
+                )
+                if peak is not None:
+                    existing.peak_temperature_c = peak
+                continue
+            run = _streak(rule, trip)
+            if not run or event.measured_at - run[0].measured_at < timedelta(minutes=rule.minutes):
+                continue
+            lat, lng = await _position(session, event.vehicle_id)
+            incident = Incident(
+                vehicle_id=event.vehicle_id,
+                order_id=order.id,
+                type=rule.type,
+                status=IncidentStatus.OPEN,
+                opened_at=event.measured_at,
+                first_reading_id=run[0].id,
+                latest_reading_id=event.reading_id,
+                peak_temperature_c=_worst(rule.type, [r.temperature_c for r in run]),
+                limit_min_c=order.min_temp_c,
+                limit_max_c=order.max_temp_c,
+                lat=lat,
+                lng=lng,
+            )
+            session.add(incident)
+            opened.append(incident)
+
+    await session.commit()
+    for incident in opened:
+        await events.publish(INCIDENTS_OPENED, IncidentsOpened(items=[_opened_item(incident)]))
+    for incident in recovered:
+        await events.publish(INCIDENT_RECOVERED, _recovered_event(incident))
+    return opened
+
+
+async def check_no_data(session: AsyncSession, now: datetime | None = None) -> list[Incident]:
+    """The worker's no-data check: every cold-chain order on the road whose truck has gone
+    quiet gets a `offline` (No data) incident, unless one is already unresolved."""
+    now = now or utcnow()
+    settings = await repository.settings(session)
+    no_data = timedelta(minutes=settings.no_data_minutes)
+    first_data = timedelta(minutes=settings.first_data_minutes)
+    opened: list[Incident] = []
+    for order in await orders_service.dispatched_cold_chain_orders(session):
+        if order.vehicle_id is None or order.dispatched_at is None:
             continue
-        if await repository.unresolved(session, item.sensor_id, IncidentType.OFFLINE):
+        if not await vehicles_service.is_monitored(session, order.vehicle_id):
             continue
-        order = await orders_service.carried_order(session, item.vehicle_id)
-        lat, lng = await _position(session, item.vehicle_id)
+        newest = await readings_service.last_measured_at(
+            session, order.vehicle_id, order.dispatched_at
+        )
+        quiet = now - order.dispatched_at > first_data if newest is None else now - newest > no_data
+        if not quiet:
+            continue
+        existing = await repository.unresolved(session, order.vehicle_id, IncidentType.OFFLINE)
+        if existing is not None:
+            if existing.recovered_at is not None:
+                existing.recovered_at = None  # quiet again before anyone resolved it
+            continue
+        lat, lng = await _position(session, order.vehicle_id)
         incident = Incident(
-            sensor_id=item.sensor_id,
-            vehicle_id=item.vehicle_id,
-            order_id=order.id if order else None,
+            vehicle_id=order.vehicle_id,
+            order_id=order.id,
             type=IncidentType.OFFLINE,
             status=IncidentStatus.OPEN,
-            opened_at=event.detected_at,
-            offline_period_id=item.offline_period_id,
-            limit_min_c=order.min_temp_c if order else None,
-            limit_max_c=order.max_temp_c if order else None,
+            opened_at=now,
+            limit_min_c=order.min_temp_c,
+            limit_max_c=order.max_temp_c,
             lat=lat,
             lng=lng,
         )
@@ -156,21 +313,26 @@ async def open_offline(session: AsyncSession, event: SensorsOfflineDetected) -> 
     if opened:
         await events.publish(
             INCIDENTS_OPENED,
-            IncidentsOpened(
-                items=[
-                    OpenedItem(
-                        incident_id=i.id,
-                        type=i.type.value,
-                        vehicle_id=i.vehicle_id,
-                        sensor_id=i.sensor_id,
-                        order_id=i.order_id,
-                    )
-                    for i in opened
-                ],
-                grouped=True,
-            ),
+            IncidentsOpened(items=[_opened_item(i) for i in opened], grouped=True),
         )
     return opened
+
+
+async def close_no_data_on_delivery(session: AsyncSession, event: OrderStatusChanged) -> int:
+    """The trip is over: its No data incident has nothing left to watch. Other types stay for a
+    person to review. Returns how many were closed."""
+    if event.new_status != "delivered":
+        return 0
+    gaps = await repository.unresolved_for_order(session, event.order_id, IncidentType.OFFLINE)
+    now = utcnow()
+    for gap in gaps:
+        gap.status = IncidentStatus.RESOLVED
+        gap.resolved_at = now
+        gap.resolution_note = DELIVERED_NOTE
+    await session.commit()
+    for gap in gaps:
+        await events.publish(INCIDENT_RESOLVED, IncidentChanged(incident_id=gap.id, by=None))
+    return len(gaps)
 
 
 # --- views ---------------------------------------------------------------------------------------
@@ -193,7 +355,6 @@ async def to_read(session: AsyncSession, incidents: Sequence[Incident]) -> list[
     return [
         IncidentRead(
             id=i.id,
-            sensor_id=i.sensor_id,
             vehicle_id=i.vehicle_id,
             vehicle_plate=plates.get(i.vehicle_id, ""),
             order_id=i.order_id,
@@ -211,7 +372,7 @@ async def to_read(session: AsyncSession, incidents: Sequence[Incident]) -> list[
             peak_temperature_c=_f(i.peak_temperature_c),
             limit_min_c=_f(i.limit_min_c),
             limit_max_c=_f(i.limit_max_c),
-            offline_period_id=i.offline_period_id,
+            recovered_at=i.recovered_at,
             lat=_f(i.lat),
             lng=_f(i.lng),
         )

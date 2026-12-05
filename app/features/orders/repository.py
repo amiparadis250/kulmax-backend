@@ -198,6 +198,35 @@ async def references_by_ids(session: AsyncSession, ids: set[uuid.UUID]) -> dict[
     return {order_id: reference for order_id, reference in rows.all()}
 
 
+async def on_trip_at(session: AsyncSession, vehicle_id: uuid.UUID, at: datetime) -> Order | None:
+    """The order whose trip on this truck covers `at`: dispatched at or before it and not yet
+    delivered then. The latest dispatch wins."""
+    result = await session.execute(
+        select(Order)
+        .where(
+            Order.vehicle_id == vehicle_id,
+            Order.dispatched_at.is_not(None),
+            Order.dispatched_at <= at,
+            or_(Order.delivered_at.is_(None), Order.delivered_at > at),
+        )
+        .order_by(Order.dispatched_at.desc())
+        .limit(1)
+    )
+    return result.scalar_one_or_none()
+
+
+async def dispatched_cold_chain(session: AsyncSession) -> Sequence[Order]:
+    """Cold-chain orders on the road now (the no-data check)."""
+    result = await session.execute(
+        select(Order).where(
+            Order.status == OrderStatus.DISPATCHED,
+            Order.service_type == ServiceType.COLD_CHAIN,
+            Order.vehicle_id.is_not(None),
+        )
+    )
+    return result.scalars().all()
+
+
 async def carried_by_vehicle(session: AsyncSession, vehicle_id: uuid.UUID) -> Order | None:
     result = await session.execute(
         select(Order)

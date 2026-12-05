@@ -10,7 +10,6 @@ from app.features.incidents.schemas import IncidentRead
 from app.features.orders.schemas import OrderOpsListOut
 from app.features.sales.models import PaymentMethod
 from app.features.sales.schemas import SaleRead
-from app.features.sensors.schemas import OfflinePeriodRead
 
 Bucket = Literal["raw", "15m", "1h", "1d"]
 
@@ -70,8 +69,18 @@ class TemperatureReport(BaseModel):
     buckets: list[TemperatureBucket]
 
 
-class OfflinePeriodRow(OfflinePeriodRead):
+class OfflinePeriodRow(BaseModel):
+    """A stretch with no data from a truck on a cold-chain trip (a No data incident):
+    `id` is the incident's id; `ended_at` is when readings came back (null: still quiet)."""
+
+    id: uuid.UUID
+    vehicle_id: uuid.UUID
     vehicle_plate: str | None
+    order_id: uuid.UUID | None
+    started_at: datetime
+    detected_at: datetime
+    ended_at: datetime | None
+    duration_seconds: int | None
 
 
 class OfflineVehicleTotal(BaseModel):

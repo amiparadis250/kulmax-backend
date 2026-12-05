@@ -1,5 +1,45 @@
 # Readings
-Status: draft
+Status: Phase 5 in progress (2026-12-05)
+
+## Phase 5 contract (2026-12-05): no sensors; overrides everything below where they differ
+Owner decision 2026-12-05: Kulmax has **no sensor registry**. The hardware company's gateway
+pushes readings (every 30–60 s, while a refrigerated order is on the road) in the `kulmax_v1`
+format above. Kulmax matches them to a **truck by plate** and to the **order on board by time**.
+
+**Ingest** `POST /api/v1/ingest/readings`
+- Auth: header `X-Api-Key` (api_keys.md). Missing / unknown / revoked → 401 `invalid_api_key`.
+  The per-sensor `X-Device-Token` and the body `device_token` are gone.
+- `vehicle_plate` is **required** (normalised like vehicles: spaces/dashes ignored, upper-case).
+  `device_id` is stored on each reading for tracing only.
+- **Truck match:** the active truck with that plate. None → the batch is logged in
+  `ingest_unmatched` (plate, device_id, reading count, first/last measured_at, received_at) and
+  the response says `unmatched_plate: true`; nothing else is stored. (Re-attaching those readings
+  once the truck is added: later, open question.)
+- **Order match, per reading:** the truck's cold-chain or other order whose trip covers
+  `measured_at` (`dispatched_at ≤ measured_at` and (`delivered_at` is null or
+  `measured_at < delivered_at`)); latest dispatch wins. None → `order_id` null (stored for the
+  truck's history; no incident evaluation).
+- Duplicates: same truck + `measured_at` → ignored and counted (gateway retries are safe).
+- Readings more than 5 min in the future → `rejected`. Batch ≤ 500, processed oldest first.
+- Positions (`location`) go to tracking, keyed by truck.
+- **Test key:** everything above runs, nothing is stored, no events (`stored: false`).
+- Response `IngestResult` {accepted, duplicates, rejected[], positions, unmatched_plate, stored,
+  vehicle_id, orders: [order ids matched]}.
+- Live key, after commit: `reading.recorded` per new reading, oldest first, now carrying
+  `vehicle_id` and `order_id` (no `sensor_id`).
+
+**Data model changes:** `readings` drops `sensor_id`, gains `order_id` (fk orders, nullable,
+indexed) and `device_id` (varchar(64), nullable); `vehicle_id` becomes required; unique
+`(vehicle_id, measured_at)`. New table `ingest_unmatched` (above), owned by readings.
+
+**Staff API:** `GET /ops/readings` takes `vehicle_id` **or** `order_id` (one required), `from`,
+`to`, limit ≤ 1000. `ReadingRead` drops `sensor_id`, adds `order_id`, `device_id`.
+`LatestReadingRead` drops `sensor_id`. `GET /ops/readings/unmatched` (admin): recent unmatched
+batches, newest first.
+
+**Service interface:** `previous_reading(vehicle_id, before)`, `last_measured_at(vehicle_id,
+since)` (no-data check in incidents), `readings_between(...)`, `latest(...)`,
+`temperature_buckets(...)`.
 
 ## Phase 4 contract (2026-12-02), pending "go": overrides the sections below where they differ
 **Gateway format (confirmed sample, owner 2026-12-02)** — `POST /api/v1/ingest/readings`:

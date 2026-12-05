@@ -5,9 +5,10 @@
     uv run python tasks.py simulate-gateway --interval 2 --steps 120
 
 Development only. Needs the API running (`tasks.py dev`) and the demo admin (`tasks.py seed-demo`).
-Each run makes sure the trucks (RAE451B → Huye, RAD220C → Musanze, RAC330D → Rwamagana) and their
-sensors exist, rotates the sensors' tokens to get fresh ones, then sends one reading per truck per
-tick with `measured_at` = now, exactly as the gateway would:
+Each run makes sure the trucks (RAE451B → Huye, RAD220C → Musanze, RAC330D → Rwamagana) exist,
+creates a live API key for itself (revoked when it stops), then sends one reading per truck per
+tick with `measured_at` = now, exactly as the hardware provider's gateway would (X-Api-Key header;
+Kulmax matches the truck by plate):
 
     {"device_id": "THS-00017", "vehicle_plate": "RAE 451 B", "firmware": "1.4.2",
      "readings": [{"measured_at": ..., "temp_c": 4.2, "humidity_pct": 70, "door_open": false,
@@ -45,7 +46,6 @@ class Truck:
     breach: range = range(0)  # ticks with failed cooling
     door_stop: range = range(0)  # ticks parked with the door open
     vehicle_id: str = ""
-    token: str = ""
     temp: float = 4.0
     battery: float = 92.0
     log: list[str] = field(default_factory=list)
@@ -108,27 +108,6 @@ def _ensure(api: httpx.Client, headers: dict[str, str], truck: Truck) -> None:
             headers=headers,
         )
     truck.vehicle_id = found["id"]
-
-    sensors = api.get("/ops/sensors", params={"limit": 100}, headers=headers).json()["items"]
-    sensor = next((s for s in sensors if s["device_id"] == truck.device_id), None)
-    if sensor is None:
-        created = api.post(
-            "/ops/sensors",
-            json={"device_id": truck.device_id, "vehicle_id": truck.vehicle_id},
-            headers=headers,
-        )
-        created.raise_for_status()
-        truck.token = created.json()["device_token"]
-        return
-    if sensor["vehicle_id"] != truck.vehicle_id or not sensor["is_active"]:
-        api.patch(
-            f"/ops/sensors/{sensor['id']}",
-            json={"vehicle_id": truck.vehicle_id, "is_active": True},
-            headers=headers,
-        )
-    truck.token = api.post(f"/ops/sensors/{sensor['id']}/rotate-token", headers=headers).json()[
-        "device_token"
-    ]
 
 
 def _dispatch_order(api: httpx.Client, headers: dict[str, str], truck: Truck) -> str:
@@ -220,28 +199,42 @@ def main() -> int:
             )
             return 1
         headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        created = api.post(
+            "/ops/api-keys", json={"name": "Gateway simulator", "mode": "live"}, headers=headers
+        )
+        created.raise_for_status()
+        key_id, key = created.json()["id"], created.json()["key"]
         trucks = _trucks()
         for truck in trucks:
             _ensure(api, headers, truck)
             note = f" carrying {_dispatch_order(api, headers, truck)}" if args.with_orders else ""
             print(f"{truck.plate} ({truck.device_id}) ready{note}")
 
-        for tick in range(args.steps):
-            for truck in trucks:
-                reading = _reading(truck, tick, args.steps, rng)
-                body = {
-                    "device_id": truck.device_id,
-                    "vehicle_plate": f"{truck.plate[:3]} {truck.plate[3:6]} {truck.plate[6:]}",
-                    "firmware": "1.4.2",
-                    "readings": [reading],
-                }
-                r = api.post("/ingest/readings", json=body, headers={"X-Device-Token": truck.token})
-                flag = " door open" if reading["door_open"] else ""
-                flag += " COOLING OFF" if not reading["cooling_on"] else ""
-                step = f"[{tick + 1:>3}/{args.steps}]"
-                print(f"{step} {truck.plate} {reading['temp_c']:>5} °C{flag} → {r.status_code}")
-            time.sleep(args.interval)
+        try:
+            _drive(api, trucks, key, args, rng)
+        finally:
+            api.post(f"/ops/api-keys/{key_id}/revoke", headers=headers)
     return 0
+
+
+def _drive(
+    api: httpx.Client, trucks: list[Truck], key: str, args: argparse.Namespace, rng: random.Random
+) -> None:
+    for tick in range(args.steps):
+        for truck in trucks:
+            reading = _reading(truck, tick, args.steps, rng)
+            body = {
+                "device_id": truck.device_id,
+                "vehicle_plate": f"{truck.plate[:3]} {truck.plate[3:6]} {truck.plate[6:]}",
+                "firmware": "1.4.2",
+                "readings": [reading],
+            }
+            r = api.post("/ingest/readings", json=body, headers={"X-Api-Key": key})
+            flag = " door open" if reading["door_open"] else ""
+            flag += " COOLING OFF" if not reading["cooling_on"] else ""
+            step = f"[{tick + 1:>3}/{args.steps}]"
+            print(f"{step} {truck.plate} {reading['temp_c']:>5} °C{flag} → {r.status_code}")
+        time.sleep(args.interval)
 
 
 if __name__ == "__main__":

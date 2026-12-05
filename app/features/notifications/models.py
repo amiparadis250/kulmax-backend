@@ -1,14 +1,25 @@
 """SQLAlchemy models owned by `notifications`. See docs/specs/notifications.md.
 
-One table is both the notification log and the queue. Phase 2 writes only staff dashboard feed
-rows (`channel = dashboard`); email and WhatsApp come in Phase 6.
+One table is both the notification log and the queue: staff dashboard feed rows
+(`channel = dashboard`), queued client emails, and staff WhatsApp alerts (Phase 6a).
 """
 
 import uuid
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Index,
+    Integer,
+    SmallInteger,
+    String,
+    Text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base, EntityMixin
@@ -53,8 +64,7 @@ class Notification(EntityMixin, Base):
         Index("ix_notifications_order_id", "order_id"),
     )
 
-    # FKs to incidents / notification_contacts are added with those tables (Phases 4 and 6).
-    incident_id: Mapped[uuid.UUID | None] = mapped_column()
+    incident_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("incidents.id"), index=True)
     order_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"))
     group_key: Mapped[str | None] = mapped_column(String(64))
     kind: Mapped[NotificationKind] = mapped_column(_str_enum(NotificationKind, "notification_kind"))
@@ -75,3 +85,24 @@ class Notification(EntityMixin, Base):
     send_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class NotificationSettings(EntityMixin, Base):
+    """Alert settings (one row, admin-managed) and the last WhatsApp session status seen."""
+
+    __tablename__ = "notification_settings"
+    __table_args__ = (
+        CheckConstraint(
+            "reminder_interval_minutes BETWEEN 5 AND 240", name="reminder_interval_range"
+        ),
+        CheckConstraint("max_whatsapp_reminders BETWEEN 0 AND 10", name="max_reminders_range"),
+    )
+
+    reminder_interval_minutes: Mapped[int] = mapped_column(
+        SmallInteger, default=15, server_default="15"
+    )
+    max_whatsapp_reminders: Mapped[int] = mapped_column(SmallInteger, default=3, server_default="3")
+    whatsapp_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    email_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    whatsapp_status: Mapped[str | None] = mapped_column(String(30))
+    whatsapp_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

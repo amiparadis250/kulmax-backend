@@ -40,7 +40,7 @@ class ReadingIn:
 @dataclass
 class Parsed:
     device_id: str
-    vehicle_plate: str | None
+    vehicle_plate: str
     firmware: str | None
     readings: list[tuple[int, ReadingIn]] = field(default_factory=list)  # (index in payload, item)
     rejected: list[tuple[int, str]] = field(default_factory=list)
@@ -79,10 +79,11 @@ class KulmaxV1Payload(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     device_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
-    vehicle_plate: str | None = None
+    # How Kulmax finds the truck (spaces, dashes and case are ignored).
+    vehicle_plate: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20)
+    ]
     firmware: Annotated[str, StringConstraints(max_length=40)] | None = None
-    # Only when the gateway cannot send the `X-Device-Token` header.
-    device_token: str | None = None
     readings: Annotated[list[dict[str, Any]], Field(min_length=1, max_length=MAX_BATCH)]
 
 

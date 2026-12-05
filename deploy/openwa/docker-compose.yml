@@ -1,0 +1,35 @@
+# OpenWA on its own (when it is NOT hosted inside the main Kulmax stack, docker-compose.prod.yml).
+#
+#   cp .env.example .env   # set OPENWA_API_KEY
+#   docker compose up -d
+#
+# Then point the Kulmax API/worker at it: OPENWA_URL=https://<this host or its proxy>,
+# OPENWA_API_KEY=<same key>, OPENWA_SESSION=kulmax, WHATSAPP_BACKEND=openwa.
+# Only expose it over HTTPS behind a reverse proxy, or keep it private (VPN / SSH tunnel):
+# whoever has the key can send WhatsApp messages from the alert number.
+
+name: kulmax-openwa
+
+services:
+  openwa:
+    image: ghcr.io/rmyndharis/openwa:${OPENWA_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:2785:2785"          # change to "2785:2785" only behind a firewall / proxy
+    environment:
+      NODE_ENV: production
+      API_MASTER_KEY: ${OPENWA_API_KEY:?set OPENWA_API_KEY in .env}
+      ENGINE_TYPE: whatsapp-web.js     # lower ban risk than baileys; use a dedicated SIM
+      DATABASE_TYPE: sqlite
+      SERVE_DASHBOARD: "true"
+    volumes:
+      - openwa_data:/app/data          # the WhatsApp session: keep it
+    mem_limit: 1g
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  openwa_data:

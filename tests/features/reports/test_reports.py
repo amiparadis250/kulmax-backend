@@ -10,7 +10,7 @@ from app.core.time import business_day_start_utc, business_today
 from app.features.users.models import User
 from tests.conftest import auth_headers
 from tests.features.orders.conftest import OPS_ORDERS, confirm_body, staff_order
-from tests.fleet import make_sensor, make_truck, payload, reading, send
+from tests.fleet import make_api_key, make_truck, payload, reading, send
 
 REPORTS = "/api/v1/ops/reports"
 TODAY = business_today()
@@ -181,7 +181,7 @@ async def test_temperature_buckets_min_avg_max_on_kigali_days(
     client: AsyncClient, admin: User
 ) -> None:
     truck = await make_truck(client, admin)
-    _, token = await make_sensor(client, admin, truck)
+    token = await make_api_key(client, admin)
     midnight = business_day_start_utc(TODAY)  # Kigali midnight that starts today, in UTC
     readings = [
         reading(midnight - timedelta(minutes=70), temp=3.0),

@@ -8,7 +8,8 @@ What it does: **orders** (shipment requests: clients create them on the portal, 
 them), **order messages** (client ↔ Kulmax thread per order), **clients** (portal accounts),
 **sales** (money received: payments for orders or one-off sales),
 **inquiries** (website contact form),
-**temperature monitoring** of ~10 cold-chain vehicles (sensors → GSM gateway → this API), and
+**temperature monitoring** of ~10 cold-chain vehicles (the hardware provider's gateway pushes
+readings with an API key; Kulmax matches them to trucks by plate and to orders by time), and
 **incidents + alerts** (high / low / offline) via WhatsApp (self-hosted OpenWA), email and dashboard.
 
 ## Stack
@@ -44,7 +45,8 @@ another feature's service).
 | dependency | `require_roles(...)` → `CurrentUser` | `get_current_client` → `CurrentClient` |
 | router file | `router_ops.py` | `router_client.py` |
 | schemas | `...OpsOut` | `...ClientOut` (allow-list: internal fields are never declared) |
-Device ingest is `/api/v1/ingest/...` (device token). A token of one audience is 401 on the other.
+Gateway ingest is `/api/v1/ingest/...` (`X-Api-Key`, api_keys.md). A token of one audience is 401
+on the other.
 
 **Client data isolation (non-negotiable):** every `/client` route takes the client id only from
 `CurrentClient`, passes it to the service, and the repository filters by it **in the query**.
@@ -63,7 +65,7 @@ cannot read or change client A's data. Client request schemas forbid extra field
   MANAGERS | ADMINS))` (`core/roles.py`). Three roles (ADR 0009): `admin` (runs the business;
   `MANAGERS` = admin), `staff` (= dispatcher), `accountant`. Permission table: ADR 0007 as
   amended by 0009 (no manager or owner role).
-  Every client route depends on `get_current_client`. Public routes (login, signup, refresh, forgot/reset password, health, device ingest) have a comment saying why.
+  Every client route depends on `get_current_client`. Public routes (login, signup, refresh, forgot/reset password, health, gateway ingest) have a comment saying why.
   Permissions are enforced here, never only in the frontend.
 - Email is sent only by `notifications`, reacting to events. Other features publish events
   (after commit) and never call an email/WhatsApp API. Clients get email only, never WhatsApp.
@@ -98,6 +100,7 @@ uv run python tasks.py migrate            # alembic upgrade head
 uv run python tasks.py makemigration "add vehicles"   # autogenerate; always review the file
 uv run python tasks.py seed-admin --email admin@kulmax.rw --full-name "Admin"
 uv run python tasks.py seed-demo          # dev only: admin/staff/accountant@demo.kulmax.rw + 2 clients (SEED_DEMO_PASSWORD)
+uv run python tasks.py create-api-key --name "Hardware company" --mode test   # gateway key, shown once
 uv run python tasks.py seed-sample        # sample staff, clients, trucks, orders, sales, readings (@sample.kulmax.rw; --confirm-production on the server)
 uv run python tasks.py dev                # API on :8000, docs at /docs (or: python run.py)
 uv run python tasks.py worker             # scheduled jobs
@@ -135,9 +138,11 @@ Client-portal fixtures in `tests/features/clients/conftest.py`: `make_client(...
 | inquiries | implemented (website contact form → admin dashboard) |
 | orders, order_messages | implemented without dispatch/delivery (Phase 2); Phase 5 adds them |
 | sales | implemented, linked to orders, correctable (Phase 3) |
-| vehicles | truck list only (Phase 3; no limits: they live on orders); sensors etc. Phase 4 |
-| notifications | staff dashboard feed + queued client emails (Phase 2–3); sending / WhatsApp / log: Phase 6 |
-| sensors, readings, incidents | implemented (Phase 4) |
+| vehicles | truck list with capacity (no limits: they live on orders) |
+| notifications | bell feed, queued client emails, staff WhatsApp alerts via OpenWA + reminders + log (Phase 6a); email sending: later |
+| api_keys | implemented (Phase 5: one key per hardware provider; `tasks.py create-api-key`) |
+| readings, incidents, tracking | implemented; Phase 5: no sensors (plate → truck, time → order, No data job) |
+| sensors | retired 2026-12-05 (no sensor registry) |
 | reports | implemented (JSON; CSV built in the app) |
 | dashboard | spec draft, skeleton only |
 
@@ -153,5 +158,5 @@ with a default `DATABASE_URL`, a weak `JWT_SECRET` or non-https `CORS_ORIGINS`, 
 off unless `EXPOSE_DOCS=true`. Migrations run from `deploy.sh`, not on container start.
 
 ## Deferred (decided to postpone)
-- OpenWA container (`rmyndharis/openwa`, internal network, dedicated SIM) with WhatsApp alerts.
-- Email provider (dev/tests use the fake sender; `EMAIL_BACKEND=fake`) and OpenWA configuration.
+- Email provider (dev/tests use the fake sender; `EMAIL_BACKEND=fake`). WhatsApp: `WHATSAPP_BACKEND=fake`
+  in dev/tests; OpenWA runs as the `openwa` container (deploy/DEPLOY.md "WhatsApp alerts").

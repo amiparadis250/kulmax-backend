@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.features.incidents.models import IncidentStatus, IncidentType
 from app.features.readings.schemas import ReadingRead
@@ -21,7 +21,6 @@ class ResolveIn(BaseModel):
 
 class IncidentRead(BaseModel):
     id: uuid.UUID
-    sensor_id: uuid.UUID
     vehicle_id: uuid.UUID
     vehicle_plate: str
     order_id: uuid.UUID | None
@@ -39,9 +38,34 @@ class IncidentRead(BaseModel):
     peak_temperature_c: float | None
     limit_min_c: float | None
     limit_max_c: float | None
-    offline_period_id: uuid.UUID | None
+    recovered_at: datetime | None
     lat: float | None
     lng: float | None
+
+
+class IncidentSettingsRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    out_of_range_minutes: int
+    no_data_minutes: int
+    first_data_minutes: int
+    door_open_minutes: int
+    cooling_off_minutes: int
+
+
+Minutes = Annotated[int, Field(ge=1, le=120)]
+
+
+class IncidentSettingsUpdate(BaseModel):
+    """Only the fields sent change."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    out_of_range_minutes: Minutes | None = None
+    no_data_minutes: Minutes | None = None
+    first_data_minutes: Minutes | None = None
+    door_open_minutes: Minutes | None = None
+    cooling_off_minutes: Minutes | None = None
 
 
 class ReminderRead(BaseModel):

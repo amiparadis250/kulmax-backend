@@ -1,11 +1,18 @@
 """Event handlers of `notifications` (registered on import, see the package `__init__`).
 
-Phase 2: staff dashboard feed entries for what clients do on the portal. Client emails: Phase 6.
+Staff dashboard feed entries for what clients do on the portal, client emails (queued), and staff
+WhatsApp alerts for incidents (Phase 6a).
 """
 
 from app.core import events
 from app.core.db import handler_session
 from app.features.clients import service as clients_service
+from app.features.incidents.events import (
+    INCIDENT_RECOVERED,
+    INCIDENTS_OPENED,
+    IncidentRecovered,
+    IncidentsOpened,
+)
 from app.features.notifications import dev_email, service
 from app.features.notifications.models import NotificationKind
 from app.features.order_messages.events import ORDER_MESSAGE_CREATED, OrderMessageCreated
@@ -104,3 +111,17 @@ async def on_sale_recorded(event: SaleRecorded) -> None:
             order_id=order.id,
         )
         dev_email.show(client.email, subject, message)
+
+
+@events.subscribe(INCIDENTS_OPENED)
+async def on_incidents_opened(event: IncidentsOpened) -> None:
+    async with handler_session() as session:
+        await service.alert_opened(
+            session, [item.incident_id for item in event.items], event.grouped
+        )
+
+
+@events.subscribe(INCIDENT_RECOVERED)
+async def on_incident_recovered(event: IncidentRecovered) -> None:
+    async with handler_session() as session:
+        await service.alert_recovered(session, event.incident_id)

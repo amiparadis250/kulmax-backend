@@ -15,12 +15,11 @@ class Position(EntityMixin, Base):
 
     __tablename__ = "positions"
     __table_args__ = (
-        UniqueConstraint("sensor_id", "measured_at", name="uq_positions_sensor_measured_at"),
+        UniqueConstraint("vehicle_id", "measured_at", name="uq_positions_vehicle_measured_at"),
         Index("ix_positions_vehicle_measured_at", "vehicle_id", "measured_at"),
     )
 
-    sensor_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("sensors.id"))
-    vehicle_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("vehicles.id"))
+    vehicle_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("vehicles.id"))
     measured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     lat: Mapped[Decimal] = mapped_column(Numeric(9, 6))
     lng: Mapped[Decimal] = mapped_column(Numeric(9, 6))

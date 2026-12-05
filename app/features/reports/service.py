@@ -35,8 +35,6 @@ from app.features.reports.schemas import (
 )
 from app.features.sales import service as sales_service
 from app.features.sales.models import PaymentMethod
-from app.features.sensors import service as sensors_service
-from app.features.sensors.schemas import OfflinePeriodRead
 from app.features.vehicles import service as vehicles_service
 
 MAX_DAYS = 366
@@ -228,30 +226,39 @@ async def temperature_report(
 async def offline_periods_report(
     session: AsyncSession, span: Period, *, vehicle_id: uuid.UUID | None = None
 ) -> OfflinePeriodsReport:
-    """Sensor offline periods that started in the period, total offline time per truck.
-
-    A period still open counts until now."""
-    periods = await sensors_service.offline_periods_between(
-        session, start=span.start, end=span.end, vehicle_id=vehicle_id, limit=ROW_LIMIT
-    )
-    plates = await vehicles_service.plates_by_ids(
-        session, {p.vehicle_id for p in periods if p.vehicle_id is not None}
+    """No-data stretches (No data incidents) that started in the period, and the total quiet
+    time per truck. A stretch still going counts until now (Phase 5: no sensors)."""
+    gaps = await incidents_service.incidents_between(
+        session,
+        start=span.start,
+        end=span.end,
+        incident_type=IncidentType.OFFLINE,
+        vehicle_id=vehicle_id,
+        limit=ROW_LIMIT,
     )
     now = utcnow()
     rows: list[OfflinePeriodRow] = []
     totals: dict[uuid.UUID, OfflineVehicleTotal] = {}
-    for p in periods:
-        base = OfflinePeriodRead.model_validate(p)
-        if base.duration_seconds is None:
-            base.duration_seconds = max(0, int((now - base.started_at).total_seconds()))
-        plate = plates.get(p.vehicle_id) if p.vehicle_id else None
-        rows.append(OfflinePeriodRow(**base.model_dump(), vehicle_plate=plate))
-        if p.vehicle_id is not None:
-            entry = totals.setdefault(
-                p.vehicle_id,
-                OfflineVehicleTotal(vehicle_id=p.vehicle_id, plate=plate or "", total_seconds=0),
+    for g in gaps:
+        end = g.recovered_at
+        seconds = max(0, int(((end or now) - g.opened_at).total_seconds()))
+        rows.append(
+            OfflinePeriodRow(
+                id=g.id,
+                vehicle_id=g.vehicle_id,
+                vehicle_plate=g.vehicle_plate or None,
+                order_id=g.order_id,
+                started_at=g.opened_at,
+                detected_at=g.opened_at,
+                ended_at=end,
+                duration_seconds=seconds,
             )
-            entry.total_seconds += base.duration_seconds
+        )
+        entry = totals.setdefault(
+            g.vehicle_id,
+            OfflineVehicleTotal(vehicle_id=g.vehicle_id, plate=g.vehicle_plate, total_seconds=0),
+        )
+        entry.total_seconds += seconds
     return OfflinePeriodsReport(
         rows=rows, totals_by_vehicle=sorted(totals.values(), key=lambda v: -v.total_seconds)
     )

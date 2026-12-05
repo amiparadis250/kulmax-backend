@@ -2,18 +2,20 @@
 
 Creates, through the same service functions the API uses (so every business rule applies):
 - 3 staff accounts (one per role) and 6 verified clients, all with one password
-- 5 trucks (4 cold-chain with a sensor, 1 other)
+- 5 trucks (4 cold-chain, 1 other)
 - 15 orders across every status, with messages, payments (sales) and one one-off sale
-- ~3 hours of temperature + GPS readings for the trucks on the road, with one
-  high-temperature incident
+- ~3 hours of temperature + GPS readings for the trucks on the road; one truck's cooling fails
+  at the end (a "too warm" and a "cooling off" incident)
 - 2 website inquiries
 
 Everything is marked so it is easy to recognise: emails end in `@sample.kulmax.rw`, names and
-companies start with "Sample", plates are `RAS 9xx S`, sensors are `SAMPLE-0x`. The data stays
+companies start with "Sample", plates are `RAS 9xx S`, gateway devices `SAMPLE-0x`. The data stays
 (there is no remove command). Run it once: a second run stops, because the sample trucks exist.
 
-The sample trucks' sensors stop reporting after the seed, so after 45 minutes the worker marks
-them offline (an "offline" incident each), just like a real gateway that goes quiet.
+Readings go through the real ingest path with a temporary live API key ("Sample gateway"),
+revoked as soon as the seed is done. After the seed the sample trucks stop reporting, so within
+minutes the worker opens a "No data" incident for each cold-chain truck still on the road, just
+like a real gateway that goes quiet.
 
     python tasks.py seed-sample [--password P]                    # development
     python tasks.py seed-sample --confirm-production [--password P]  # live server
@@ -38,6 +40,9 @@ from app.core.pagination import PageParams
 from app.core.roles import Role
 from app.core.time import business_today
 from app.features import import_feature_modules
+from app.features.api_keys import service as api_keys_service
+from app.features.api_keys.models import ApiKeyMode
+from app.features.api_keys.schemas import ApiKeyCreate
 from app.features.clients import service as clients_service
 from app.features.clients.models import BusinessCategory, ClientType, TransportNeeded
 from app.features.clients.schemas import SignupIn
@@ -57,8 +62,6 @@ from app.features.readings.adapters import KulmaxV1Payload
 from app.features.sales import service as sales_service
 from app.features.sales.models import PaymentMethod
 from app.features.sales.schemas import SaleCreate
-from app.features.sensors import service as sensors_service
-from app.features.sensors.schemas import SensorCreate
 from app.features.users import service as users_service
 from app.features.vehicles import service as vehicles_service
 from app.features.vehicles.models import VehicleType
@@ -73,7 +76,7 @@ STAFF = (
     (f"accountant@{DOMAIN}", "Sample Accountant", Role.ACCOUNTANT),
 )
 
-# (plate, type, sensor device id or None)
+# (plate, type, gateway device id or None)
 TRUCKS = (
     ("RAS 901 S", VehicleType.COLD_CHAIN, "SAMPLE-01"),
     ("RAS 902 S", VehicleType.COLD_CHAIN, "SAMPLE-02"),
@@ -441,19 +444,16 @@ async def seed(session: AsyncSession, password: str) -> None:
         clients.append(await clients_service.seed_demo_client(session, data))
         print(f"Client   {data.type.value:<11} {data.email}")
 
-    # --- trucks and sensors ---------------------------------------------------------
-    trucks, tokens = [], {}
+    # --- trucks (each cold-chain truck has a gateway device) -------------------------
+    trucks, devices = [], {}
     for plate, kind, device in TRUCKS:
         truck = await vehicles_service.create_vehicle(
             session, VehicleCreate(plate=plate, type=kind)
         )
         trucks.append(truck)
         if device:
-            _, token = await sensors_service.create_sensor(
-                session, SensorCreate(device_id=device, vehicle_id=truck.id)
-            )
-            tokens[truck.id] = (device, token)
-        print(f"Truck    {plate:<11} {kind.value}{' + sensor ' + device if device else ''}")
+            devices[truck.id] = device
+        print(f"Truck    {plate:<11} {kind.value}{' + device ' + device if device else ''}")
 
     # --- orders ---------------------------------------------------------------------
     on_road = []
@@ -497,9 +497,12 @@ async def seed(session: AsyncSession, password: str) -> None:
     print("Sale     one-off walk-in sale")
 
     # --- readings for the trucks on the road (incident on the breach truck) ---------
+    gateway, key = await api_keys_service.create_key(
+        session, ApiKeyCreate(name="Sample gateway", mode=ApiKeyMode.LIVE), None
+    )
     for truck, plan in on_road:
-        device, token = tokens[truck.id]
-        if plan.route is None:
+        device = devices.get(truck.id)
+        if plan.route is None or device is None:
             continue
         result = await readings_service.ingest(
             session,
@@ -509,9 +512,10 @@ async def seed(session: AsyncSession, password: str) -> None:
                 firmware="sample-1.0",
                 readings=_readings(plan.route, plan.breach, rng),
             ),
-            token,
+            key,
         )
         print(f"Readings {truck.plate:<11} {result.accepted} accepted")
+    await api_keys_service.revoke(session, gateway.id)
 
     # --- website inquiries ------------------------------------------------------------
     for name, company, message in (
@@ -617,6 +621,10 @@ async def _advance(
         raise ValueError(f"Sample order {n} needs a truck to be {plan.status.value}")
     order = await to(OrderStatus.DISPATCHED, vehicle_id=trucks[plan.truck].id)
     if plan.status == OrderStatus.DISPATCHED:
+        # On the road for a while: the 3 hours of sample readings belong to this trip.
+        await orders_service.backdate_dispatch_for_sample(
+            session, order.id, datetime.now(UTC) - timedelta(hours=3, minutes=10)
+        )
         return order
     return await to(OrderStatus.DELIVERED, received_by_name="Sample Receiver")
 

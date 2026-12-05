@@ -141,15 +141,56 @@ docker compose -f docker-compose.prod.yml up -d
 Then fix forward: push a fix (or `git revert`) and run `deploy.sh`. Last resort: restore the
 latest backup.
 
-## 3. Sensors / gateway
-The gateway posts to `https://api.kulmaxapp.tech/api/v1/ingest/readings` with the header
-`X-Device-Token: <token>`. Each sensor has its own token, shown once when an admin registers
-it (Settings → Sensors). Format: `backend/docs/specs/readings.md`.
+## 3. Hardware gateway (temperature readings)
+The hardware company's gateway posts to `https://api.kulmaxapp.tech/api/v1/ingest/readings`
+with the header `X-Api-Key: <key>`. Kulmax matches each batch to a truck by its plate, so add
+every truck (Trucks → Add truck) before its device goes live. Format and rules:
+`backend/docs/specs/readings.md` and `api_keys.md`.
+
+Create a key (shown once; hand it over through a one-time link or by phone, never plain email):
+```bash
+dc exec api python -m app.features.api_keys.cli create --name "Hardware company" --mode test
+```
+A **test** key checks and matches everything but stores nothing. When their tests pass, create a
+**live** key the same way (`--mode live`) and revoke the test key (admin API
+`POST /api/v1/ops/api-keys/{id}/revoke`; a Settings screen comes with the frontend work).
+
+## 3b. WhatsApp alerts (OpenWA)
+Staff alerts (too warm / too cold, door open, cooling off, no data, reminders, back to normal)
+go to every active admin and dispatcher **with a phone number** on their account
+(`backend/docs/specs/notifications.md`, Phase 6a). Use a **dedicated SIM / WhatsApp number**,
+not someone's personal one.
+
+1. In `.env`: set `OPENWA_API_KEY` (`openssl rand -hex 24`), keep `WHATSAPP_BACKEND=fake`.
+2. Start it: `dc up -d openwa`, then check `dc logs -f openwa` until it listens on 2785.
+3. From your own computer, open a tunnel and the dashboard:
+   ```bash
+   ssh -L 2785:127.0.0.1:2785 root@<server-ip>
+   ```
+   Open http://localhost:2785 and log in with `OPENWA_API_KEY`.
+4. Create a session named exactly like `OPENWA_SESSION` (`kulmax`), start it, and scan the QR
+   code with the WhatsApp app of the alert phone (Linked devices → Link a device). Wait for the
+   status **ready**. Same thing without the dashboard:
+   ```bash
+   KEY=<OPENWA_API_KEY>
+   curl -s -X POST localhost:2785/api/sessions -H "X-API-Key: $KEY" \
+        -H 'Content-Type: application/json' -d '{"name":"kulmax"}'
+   curl -s -X POST localhost:2785/api/sessions/kulmax/start -H "X-API-Key: $KEY"
+   curl -s localhost:2785/api/sessions/kulmax/qr -H "X-API-Key: $KEY"   # qrCode = PNG data URL
+   curl -s localhost:2785/api/sessions/kulmax -H "X-API-Key: $KEY"      # status: ready
+   ```
+5. Turn sending on: `WHATSAPP_BACKEND=openwa` in `.env`, then `dc up -d api worker`.
+6. Check: Settings → Notifications in the staff app shows WhatsApp connected (the worker checks
+   every 5 minutes). Every message, sent or failed, is in the notification log.
+
+If the phone is logged out or WhatsApp drops the link, the bell shows "WhatsApp alerts are not
+going out": repeat step 4. The session lives in the `openwa_data` volume: keep it (and include it
+in backups if you want to avoid re-scanning after a server rebuild).
 
 ## 4. Not set up yet
 - **Email**: not sent yet (Phase 6). With `PRINT_CLIENT_EMAILS=true`, signup-verification and
   password-reset links appear in `dc logs api` so you can send them by hand.
-- **WhatsApp (OpenWA)**: added with alerts (Phase 6) as an `openwa` container on the internal
-  network; its QR code is linked through an SSH tunnel (`ssh -L 2785:127.0.0.1:2785 root@...`).
+- **Email to staff**: alerts go to WhatsApp and the dashboard bell only until an email provider
+  is chosen.
 - **API docs**: off in production. To look at them briefly, set `EXPOSE_DOCS=true`, run
   `dc up -d api`, then set it back.

@@ -7,6 +7,11 @@ Status: Phase 3 slice implemented (2026-12-02): the truck list without temperatu
 > `GET /ops/vehicles` (all roles), `POST` / `PATCH` (admin), `GET /{id}` (all roles),
 > `PUT /{id}/in-service` (admin, dispatcher). Phase 4 adds sensors and the truck page
 > (orders carried + their incidents).
+>
+> **Owner decision 2026-12-05:** each truck records the load it can carry, `capacity_kg`
+> (optional, whole kilograms, > 0). The Fleet page lists trucks with plate, capacity and
+> refrigerated (`cold_chain`) or not. `POST` / `PATCH` accept `capacity_kg`; `PATCH` with
+> `capacity_kg: null` clears it. `VehicleRead` returns it.
 
 ## Purpose
 The Kulmax fleet. Orders and sales pick a vehicle from this list. Cold-chain vehicles carry a
@@ -19,6 +24,7 @@ temperature range (°C) that the alert logic checks readings against. Every limi
 | id | uuid | pk |
 | plate | varchar(20) | unique; normalised upper-case, no spaces (e.g. `RAD123A`) |
 | type | varchar(20) | `cold_chain` \| `other` (CHECK) |
+| capacity_kg | int | nullable; > 0 (CHECK). Load the truck can carry |
 | min_temp_c | numeric(5,2) | nullable; required when `type = cold_chain` |
 | max_temp_c | numeric(5,2) | nullable; required when `type = cold_chain` |
 | in_service | bool | default true. Not in service → no alerts, no offline incidents |

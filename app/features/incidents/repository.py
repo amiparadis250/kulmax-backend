@@ -8,7 +8,12 @@ from datetime import datetime
 from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.features.incidents.models import Incident, IncidentStatus, IncidentType
+from app.features.incidents.models import (
+    Incident,
+    IncidentSettings,
+    IncidentStatus,
+    IncidentType,
+)
 
 
 @dataclass(frozen=True)
@@ -65,15 +70,55 @@ async def get(
 
 
 async def unresolved(
-    session: AsyncSession, sensor_id: uuid.UUID, type_: IncidentType
+    session: AsyncSession, vehicle_id: uuid.UUID, type_: IncidentType
 ) -> Incident | None:
     result = await session.execute(
         select(Incident)
         .where(
-            Incident.sensor_id == sensor_id,
+            Incident.vehicle_id == vehicle_id,
             Incident.type == type_,
             Incident.status != IncidentStatus.RESOLVED,
         )
         .with_for_update()
     )
     return result.scalar_one_or_none()
+
+
+async def unresolved_for_vehicle(
+    session: AsyncSession, vehicle_id: uuid.UUID
+) -> Sequence[Incident]:
+    result = await session.execute(
+        select(Incident)
+        .where(Incident.vehicle_id == vehicle_id, Incident.status != IncidentStatus.RESOLVED)
+        .with_for_update()
+    )
+    return result.scalars().all()
+
+
+async def unresolved_for_order(
+    session: AsyncSession, order_id: uuid.UUID, type_: IncidentType
+) -> Sequence[Incident]:
+    result = await session.execute(
+        select(Incident)
+        .where(
+            Incident.order_id == order_id,
+            Incident.type == type_,
+            Incident.status != IncidentStatus.RESOLVED,
+        )
+        .with_for_update()
+    )
+    return result.scalars().all()
+
+
+async def settings(session: AsyncSession) -> IncidentSettings:
+    """The one settings row, created with the defaults the first time."""
+    row = (
+        (await session.execute(select(IncidentSettings).order_by(IncidentSettings.created_at)))
+        .scalars()
+        .first()
+    )
+    if row is None:
+        row = IncidentSettings()
+        session.add(row)
+        await session.flush()
+    return row

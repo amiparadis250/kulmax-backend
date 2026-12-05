@@ -1,5 +1,5 @@
 # Notifications
-Status: draft
+Status: Phase 6a implemented (2026-12-05): staff WhatsApp alerts; email sending still to come
 
 ## Purpose
 Tell the right people about incidents through WhatsApp (self-hosted OpenWA), email (HTTPS email
@@ -13,6 +13,54 @@ Other features never send email themselves: they publish events and this feature
 `FakeNotifier`, templates, staff dashboard feed, client emails) is built together with
 `clients`/`orders`. WhatsApp, reminders, temperature alerts and OpenWA come later with
 `incidents`.
+
+## Phase 6a: WhatsApp alerts (owner decisions 2026-12-05); overrides the staff-alert rules below
+Email to staff stays deferred (no email provider yet); staff alerts go to **WhatsApp + the
+dashboard bell**.
+
+**Recipients:** every **active admin and dispatcher (`staff`) with a phone** on their account.
+Phone → WhatsApp chat id: digits only; Rwandan `07…` / `7…` become `2507…`; `@c.us` appended.
+
+**What is sent** (English, short, with a link to the staff app's incidents page):
+| Event | WhatsApp | Bell |
+|---|---|---|
+| `incidents.opened` high / low / door_open / cooling_off | one alert per recipient | one entry |
+| `incidents.opened` offline (No data), grouped run | **one** grouped alert per recipient listing the trucks | one entry |
+| reminder (job) | while the incident is still `open`: every `reminder_interval_minutes` (15), at most `max_whatsapp_reminders` (3) rounds | — |
+| `incident.recovered` | "back to normal" per recipient | one entry |
+| acknowledged / resolved | nothing (stops reminders) | — |
+| OpenWA session not `ready` (job) | — | one `system` entry per disconnection |
+
+**Queue and pacing:** each WhatsApp message is a `notifications` row (`channel = whatsapp`,
+`queued`). The worker sends **one message at a time, at least `WHATSAPP_SEND_GAP_SECONDS` (4)
+apart** (OpenWA's own pacing is off by default). The notification id is sent as the
+`Idempotency-Key`, so a retry never sends twice. Failure → retried after 1 min, at most 3
+attempts, then `failed` with the error. Every attempt is logged.
+
+**OpenWA** (verified against its docs 2026-12-05): image `ghcr.io/rmyndharis/openwa`, port 2785,
+base `/api`, header `X-API-Key` (master key from `API_MASTER_KEY`, also written to
+`/app/data/.api-key`), data volume `/app/data` (session survives restarts), default engine
+`whatsapp-web.js` (lower ban risk than baileys; use a dedicated SIM). Send:
+`POST /api/sessions/{session}/messages/send-text` `{"chatId": "2507…@c.us", "text": "…"}` → 201
+(accepted, not delivered). Status: `GET /api/sessions/{session}` → `status` in created,
+initializing, qr_ready, authenticating, ready, disconnected, action_required, failed.
+
+**Config:** `WHATSAPP_BACKEND` (`fake` | `openwa`; `fake` in development and tests: logs and
+stores, never sends), `OPENWA_URL`, `OPENWA_API_KEY`, `OPENWA_SESSION` (default `kulmax`),
+`WHATSAPP_SEND_GAP_SECONDS` (4), `STAFF_APP_URL` (links in messages).
+
+**Settings** (`notification_settings`, one row, admin): `reminder_interval_minutes` (15, 5–240),
+`max_whatsapp_reminders` (3, 0–10), `whatsapp_enabled` (true), `email_enabled` (false; no effect
+until email exists). `whatsapp_enabled = false` → alerts reach the bell only. The row also keeps
+the last OpenWA status the worker saw.
+
+**Endpoints (admin):** `GET`/`PUT /ops/notifications/settings` → `NotificationSettingsRead`;
+`GET /ops/notifications/whatsapp/status` → {connected, status, checked_at};
+`GET /ops/notifications/log` (page, limit, channel, status, incident_id) → `Page[NotificationLogRead]`.
+The bell (`/feed`) hides alert / reminder / system entries from the accountant (ADR 0007).
+
+**Jobs:** `send_whatsapp_queue` every 5 s; `send_reminders` every minute;
+`check_whatsapp_session` every 5 minutes.
 
 ## Phase 2 slice (2026-12-02): implemented
 Only the **staff dashboard feed** (the bell): the `notifications` table below is created in

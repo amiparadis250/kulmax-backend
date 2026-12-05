@@ -50,7 +50,8 @@ async def test_seed_creates_sample_data_through_the_services(
     assert len(sales) == 6  # 5 order payments + 1 one-off sale
 
     incidents = (await _get(client, "/api/v1/ops/incidents", headers))["items"]
-    assert [i["type"] for i in incidents] == ["high"]
+    # The breach truck's cooling fails: too warm, and cooling off.
+    assert sorted(i["type"] for i in incidents) == ["cooling_off", "high"]
 
     inquiries = (await _get(client, "/api/v1/ops/inquiries", headers))["items"]
     assert len(inquiries) == 2

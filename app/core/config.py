@@ -38,6 +38,18 @@ class Settings(BaseSettings):
     # production only when this is true.
     expose_docs: bool = False
 
+    # Staff operations app, used to build links in staff WhatsApp alerts.
+    staff_app_url: str = "http://localhost:3000"
+
+    # WhatsApp alerts (notifications.md, Phase 6a). `fake` logs and stores messages instead of
+    # sending (development, tests); `openwa` sends through the self-hosted OpenWA gateway.
+    whatsapp_backend: Literal["fake", "openwa"] = "fake"
+    openwa_url: str = "http://openwa:2785"
+    openwa_api_key: str = ""
+    openwa_session: str = "kulmax"
+    # Never two WhatsApp messages closer than this (protects the number from being banned).
+    whatsapp_send_gap_seconds: float = 4.0
+
     # Email provider (Phase 6, not used yet): optional until email sending is built.
     email_api_key: str = ""
     email_from: str = ""

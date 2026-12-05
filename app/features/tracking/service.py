@@ -54,10 +54,7 @@ def bearing_deg(lat1: float, lng1: float, lat2: float, lng2: float) -> int:
 
 
 async def record_positions(
-    session: AsyncSession,
-    sensor_id: uuid.UUID,
-    vehicle_id: uuid.UUID | None,
-    points: Sequence[PositionIn],
+    session: AsyncSession, vehicle_id: uuid.UUID, points: Sequence[PositionIn]
 ) -> int:
     """Store new points (duplicates ignored) and move the truck's latest position forward.
     No commit: called inside the ingest transaction. Returns how many points were new."""
@@ -67,21 +64,19 @@ async def record_positions(
             insert(Position)
             .values(
                 id=uuid.uuid4(),
-                sensor_id=sensor_id,
                 vehicle_id=vehicle_id,
                 measured_at=p.measured_at,
                 lat=Decimal(str(p.lat)),
                 lng=Decimal(str(p.lng)),
                 speed_kmh=None if p.speed_kmh is None else Decimal(str(p.speed_kmh)),
             )
-            .on_conflict_do_nothing(constraint="uq_positions_sensor_measured_at")
+            .on_conflict_do_nothing(constraint="uq_positions_vehicle_measured_at")
             .returning(Position.id)
         )
         if result.scalar_one_or_none() is None:
             continue
         stored += 1
-        if vehicle_id is not None:
-            await _move_latest(session, vehicle_id, p)
+        await _move_latest(session, vehicle_id, p)
     return stored
 
 

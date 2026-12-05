@@ -1,28 +1,28 @@
-"""Scheduled jobs for `sensors`, run by the worker process (app/worker.py)."""
+"""Scheduled jobs for `incidents`, run by the worker process (app/worker.py)."""
 
 import logging
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 from app.core.db import get_session_factory
-from app.features.sensors import service
+from app.features.incidents import service
 
 logger = logging.getLogger(__name__)
 
 
-async def check_offline_sensors() -> None:
+async def check_no_data() -> None:
     async with get_session_factory()() as session:
-        event = await service.detect_offline(session)
-    if event.items:
-        logger.warning("Sensors offline: %s", ", ".join(str(i.sensor_id) for i in event.items))
+        opened = await service.check_no_data(session)
+    if opened:
+        logger.warning("No data from: %s", ", ".join(str(i.vehicle_id) for i in opened))
 
 
 def register(scheduler: AsyncIOScheduler) -> None:
     scheduler.add_job(
-        check_offline_sensors,
+        check_no_data,
         "interval",
         seconds=60,
-        id="sensors.check_offline",
+        id="incidents.check_no_data",
         replace_existing=True,
         max_instances=1,
         coalesce=True,

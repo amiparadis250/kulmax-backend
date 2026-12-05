@@ -3,7 +3,7 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 
 class RejectedReading(BaseModel):
@@ -16,12 +16,20 @@ class IngestResult(BaseModel):
     duplicates: int
     rejected: list[RejectedReading]
     positions: int
+    # No Kulmax truck has the plate sent: nothing stored, the batch is logged for the admin.
+    unmatched_plate: bool
+    # False for a test API key: everything was checked and matched, nothing stored.
+    stored: bool
+    vehicle_id: uuid.UUID | None
+    # The orders the readings were matched to (by time), oldest first.
+    orders: list[uuid.UUID]
 
 
 class ReadingRead(BaseModel):
     id: uuid.UUID
-    sensor_id: uuid.UUID
-    vehicle_id: uuid.UUID | None
+    vehicle_id: uuid.UUID
+    order_id: uuid.UUID | None
+    device_id: str | None
     temperature_c: float
     measured_at: datetime
     received_at: datetime
@@ -39,7 +47,6 @@ class LatestReadingRead(BaseModel):
     vehicle_id: uuid.UUID
     plate: str
     in_service: bool
-    sensor_id: uuid.UUID | None
     temperature_c: float | None
     measured_at: datetime | None
     humidity_pct: int | None
@@ -53,3 +60,17 @@ class LatestReadingRead(BaseModel):
     speed_kmh: float | None
     heading_deg: int | None
     position_at: datetime | None
+
+
+class UnmatchedBatchRead(BaseModel):
+    """A batch whose plate matched no truck (admin: add the truck, or fix the gateway)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    plate: str
+    device_id: str | None
+    reading_count: int
+    first_measured_at: datetime | None
+    last_measured_at: datetime | None
+    received_at: datetime

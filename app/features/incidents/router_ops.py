@@ -14,7 +14,13 @@ from app.core.roles import ADMINS, OPERATIONS
 from app.features.incidents import service
 from app.features.incidents.models import IncidentStatus, IncidentType
 from app.features.incidents.repository import IncidentFilters
-from app.features.incidents.schemas import IncidentDetail, IncidentRead, ResolveIn
+from app.features.incidents.schemas import (
+    IncidentDetail,
+    IncidentRead,
+    IncidentSettingsRead,
+    IncidentSettingsUpdate,
+    ResolveIn,
+)
 
 router = APIRouter(prefix="/incidents", tags=["ops-incidents"], responses=ERROR_RESPONSES)
 READERS = [Depends(require_roles(*OPERATIONS))]
@@ -55,6 +61,27 @@ async def list_incidents(
 async def active(session: AsyncSession = Depends(get_session)) -> list[IncidentRead]:
     """Open and acknowledged incidents, newest first."""
     return await service.to_read(session, await service.active(session))
+
+
+@router.get(
+    "/settings",
+    response_model=IncidentSettingsRead,
+    dependencies=[Depends(require_roles(*ADMINS))],
+)
+async def get_settings(session: AsyncSession = Depends(get_session)) -> IncidentSettingsRead:
+    """How long each condition must last before an incident opens (minutes)."""
+    return await service.get_settings(session)
+
+
+@router.put(
+    "/settings",
+    response_model=IncidentSettingsRead,
+    dependencies=[Depends(require_roles(*ADMINS))],
+)
+async def update_settings(
+    data: IncidentSettingsUpdate, session: AsyncSession = Depends(get_session)
+) -> IncidentSettingsRead:
+    return await service.update_settings(session, data)
 
 
 @router.get("/{incident_id}", response_model=IncidentDetail, dependencies=READERS)
