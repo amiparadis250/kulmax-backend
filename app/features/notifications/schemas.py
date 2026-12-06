@@ -66,6 +66,16 @@ class WhatsAppQrRead(BaseModel):
     status: str
 
 
+class WhatsAppTestSend(BaseModel):
+    """A test WhatsApp message (admin). `phone` defaults to the admin's own phone; `text` to a
+    standard test line."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    phone: Annotated[str, Field(min_length=9, max_length=30)] | None = None
+    text: Annotated[str, Field(min_length=1, max_length=1000)] | None = None
+
+
 class NotificationLogRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

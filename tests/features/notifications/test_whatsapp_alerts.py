@@ -454,3 +454,61 @@ async def test_openwa_client_reports_a_bad_key_and_no_gateway() -> None:
     assert (await offline.send("250788100001@c.us", "hi", "n1")).error == (
         "OpenWA unreachable: ConnectError"
     )
+
+
+# --- test message ---------------------------------------------------------------------------
+
+
+async def test_admin_sends_a_test_message_to_their_own_phone(
+    client: AsyncClient, team: dict[str, User], fake: FakeNotifier
+) -> None:
+    h = auth_headers(team["admin"])
+    r = await client.post(f"{NOTIFY}/whatsapp/test", headers=h)
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["status"] == "sent"
+    assert body["recipient_address"] == "250788100001@c.us"
+    assert body["template"] == "whatsapp_test"
+    assert fake.sent == [("250788100001@c.us", body["message"], body["id"])]
+
+    other = await client.post(
+        f"{NOTIFY}/whatsapp/test", json={"phone": "0788 555 222", "text": "hello"}, headers=h
+    )
+    assert other.json()["recipient_address"] == "250788555222@c.us"
+    assert fake.sent[-1][1] == "hello"
+
+    log = (await client.get(f"{NOTIFY}/log", params={"channel": "whatsapp"}, headers=h)).json()
+    assert log["total"] == 2
+
+
+async def test_failed_test_message_shows_the_reason(
+    client: AsyncClient, session: AsyncSession, team: dict[str, User], fake: FakeNotifier
+) -> None:
+    fake.fail = 1
+    r = await client.post(f"{NOTIFY}/whatsapp/test", headers=auth_headers(team["admin"]))
+    assert r.status_code == 201
+    assert (r.json()["status"], r.json()["error"]) == ("failed", "fake failure")
+    # never retried by the worker
+    assert await service.send_next_whatsapp(session) is False
+    assert len(fake.sent) == 0
+
+
+async def test_test_message_needs_a_phone_and_is_limited(
+    client: AsyncClient, make_user: MakeUser, team: dict[str, User], fake: FakeNotifier
+) -> None:
+    no_phone = auth_headers(await make_user(Role.ADMIN))
+    r = await client.post(f"{NOTIFY}/whatsapp/test", headers=no_phone)
+    assert (r.status_code, r.json()["error"]["code"]) == (422, "no_phone")
+    r = await client.post(f"{NOTIFY}/whatsapp/test", json={"phone": "12345abcd"}, headers=no_phone)
+    assert r.json()["error"]["code"] == "invalid_phone"
+
+    h = auth_headers(team["admin"])
+    for _ in range(5):
+        assert (await client.post(f"{NOTIFY}/whatsapp/test", headers=h)).status_code == 201
+    r = await client.post(f"{NOTIFY}/whatsapp/test", headers=h)
+    assert r.status_code == 429
+    assert r.headers["Retry-After"]
+
+    for who in ("dispatcher", "accountant"):
+        r = await client.post(f"{NOTIFY}/whatsapp/test", headers=auth_headers(team[who]))
+        assert r.status_code == 403

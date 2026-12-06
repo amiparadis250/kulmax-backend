@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import rate_limit
 from app.core.config import get_settings
 from app.core.errors import BusinessRuleError, NotFoundError, UpstreamError
 from app.core.pagination import PageParams
@@ -29,6 +30,7 @@ from app.features.notifications.schemas import (
     NotificationSettingsUpdate,
     WhatsAppQrRead,
     WhatsAppStatusRead,
+    WhatsAppTestSend,
 )
 from app.features.notifications.whatsapp import (
     READY,
@@ -222,6 +224,53 @@ async def disconnect_whatsapp(session: AsyncSession) -> WhatsAppStatusRead:
         raise UpstreamError(str(exc), code="whatsapp_gateway_error") from exc
     await _record_session_status(session, info.status, now)
     return _status_read(info, now)
+
+
+TEST_TEXT = "Kulmax test message: WhatsApp alerts from this number work."
+TEST_LIMIT = 5  # per admin per 10 minutes: protects the number from being flagged as spam
+TEST_WINDOW = timedelta(minutes=10)
+
+
+async def send_whatsapp_test(
+    session: AsyncSession, user_id: uuid.UUID, data: WhatsAppTestSend
+) -> Notification:
+    """Send one WhatsApp message right now (not through the worker's queue) and log it, so an
+    admin can check the linked number works. Sent even when WhatsApp alerts are switched off."""
+    phone = data.phone
+    if phone is None:
+        phone = (await users_service.get_user(session, user_id)).phone
+        if not phone:
+            raise BusinessRuleError(
+                "Your account has no phone number: add one, or send `phone`",
+                code="no_phone",
+            )
+    target = chat_id(phone)
+    if target is None:
+        raise BusinessRuleError("This is not a valid phone number", code="invalid_phone")
+    await rate_limit.hit(session, f"whatsapp_test:{user_id}", limit=TEST_LIMIT, window=TEST_WINDOW)
+    now = utcnow()
+    message = Notification(
+        kind=NotificationKind.SYSTEM,
+        template="whatsapp_test",
+        channel=Channel.WHATSAPP,
+        recipient_user_id=user_id if data.phone is None else None,
+        recipient_address=target,
+        subject="WhatsApp test",
+        message=data.text or TEST_TEXT,
+        status=DeliveryStatus.FAILED,  # until OpenWA accepts it; never picked up by the worker
+        attempts=1,
+    )
+    session.add(message)
+    await session.flush()
+    result = await get_notifier().send(target, message.message, str(message.id))
+    if result.ok:
+        message.status = DeliveryStatus.SENT
+        message.sent_at = now
+    else:
+        message.error = result.error
+    await session.commit()
+    await session.refresh(message)
+    return message
 
 
 async def list_log(

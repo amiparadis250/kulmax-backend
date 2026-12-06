@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import CurrentUser, require_roles
 from app.core.db import get_session
-from app.core.errors import ERROR_RESPONSES, UPSTREAM_RESPONSES
+from app.core.errors import ERROR_RESPONSES, RATE_LIMITED_RESPONSES, UPSTREAM_RESPONSES
 from app.core.pagination import Page, PageParams, page_params
 from app.core.roles import ADMINS, ALL_ROLES, Role
 from app.features.notifications import service
@@ -20,6 +20,7 @@ from app.features.notifications.schemas import (
     NotificationSettingsUpdate,
     WhatsAppQrRead,
     WhatsAppStatusRead,
+    WhatsAppTestSend,
 )
 
 router = APIRouter(prefix="/notifications", tags=["ops-notifications"], responses=ERROR_RESPONSES)
@@ -105,6 +106,24 @@ async def whatsapp_qr() -> WhatsAppQrRead:
 async def disconnect_whatsapp(session: AsyncSession = Depends(get_session)) -> WhatsAppStatusRead:
     """Unlink the alert number (to link another one)."""
     return await service.disconnect_whatsapp(session)
+
+
+@router.post(
+    "/whatsapp/test",
+    response_model=NotificationLogRead,
+    status_code=201,
+    responses=RATE_LIMITED_RESPONSES,
+)
+async def send_whatsapp_test(
+    data: WhatsAppTestSend | None = None,
+    user: CurrentUser = Depends(require_roles(*ADMINS)),
+    session: AsyncSession = Depends(get_session),
+) -> NotificationLogRead:
+    """Send one test WhatsApp message now (to your own phone unless `phone` is given) and return
+    it with its status: `sent` = OpenWA accepted it, `failed` = see `error`. At most 5 per 10
+    minutes. Logged in `/log` like every message."""
+    message = await service.send_whatsapp_test(session, user.id, data or WhatsAppTestSend())
+    return NotificationLogRead.model_validate(message)
 
 
 @router.get("/log", response_model=Page[NotificationLogRead], dependencies=ADMIN)

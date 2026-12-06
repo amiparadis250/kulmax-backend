@@ -72,7 +72,11 @@ the last OpenWA status the worker saw.
 (`openwa` | `fake`), checked_at}, asked live from OpenWA (`not_created`, `unreachable`,
 `error_<http status>` added to OpenWA's statuses); `POST /ops/notifications/whatsapp/connect` →
 the same; `GET /ops/notifications/whatsapp/qr` → {qr_code (data URL or null), status};
-`POST /ops/notifications/whatsapp/disconnect` → the same as status. Every status read is
+`POST /ops/notifications/whatsapp/disconnect` → the same as status;
+`POST /ops/notifications/whatsapp/test` {phone?, text?} → 201 `NotificationLogRead`: one message
+sent right away (not queued), to the admin's own phone unless `phone` is given, logged with
+template `whatsapp_test` and status `sent` or `failed` + `error` (never retried). Sent even with
+`whatsapp_enabled = false`. 422 `no_phone` / `invalid_phone`; 5 per admin per 10 minutes (429). Every status read is
 remembered like the worker's check (same bell entries on drop / recovery).
 `GET /ops/notifications/log` (page, limit, channel, status, incident_id) → `Page[NotificationLogRead]`.
 The bell (`/feed`) hides alert / reminder / system entries from the accountant (ADR 0007).

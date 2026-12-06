@@ -170,6 +170,9 @@ not someone's personal one.
    → Link a device). The page turns to "Connected" and shows the number. Kulmax creates and starts
    the OpenWA session itself; no tunnel or OpenWA dashboard needed.
 4. To use another number: **Disconnect** on the same page, then Connect again with the new phone.
+5. Test it: `POST https://api.kulmaxapp.tech/api/v1/ops/notifications/whatsapp/test` as an admin
+   (bearer token; optional body `{"phone": "0788…", "text": "…"}`). It answers `status: sent`
+   (OpenWA accepted it) or `failed` with the `error`. At most 5 per 10 minutes.
 
 If the page says the WhatsApp service is not reachable, check `dc ps openwa` and `OPENWA_URL`; an
 error 401 means `OPENWA_API_KEY` does not match the key OpenWA uses. Every message, sent or failed,
