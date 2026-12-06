@@ -161,31 +161,24 @@ go to every active admin and dispatcher **with a phone number** on their account
 (`backend/docs/specs/notifications.md`, Phase 6a). Use a **dedicated SIM / WhatsApp number**,
 not someone's personal one.
 
-1. In `.env`: set `OPENWA_API_KEY` (`openssl rand -hex 24`), keep `WHATSAPP_BACKEND=fake`.
-2. Start it: `dc up -d openwa`, then check `dc logs -f openwa` until it listens on 2785.
-3. From your own computer, open a tunnel and the dashboard:
-   ```bash
-   ssh -L 2785:127.0.0.1:2785 root@<server-ip>
-   ```
-   Open http://localhost:2785 and log in with `OPENWA_API_KEY`.
-4. Create a session named exactly like `OPENWA_SESSION` (`kulmax`), start it, and scan the QR
-   code with the WhatsApp app of the alert phone (Linked devices → Link a device). Wait for the
-   status **ready**. Same thing without the dashboard:
-   ```bash
-   KEY=<OPENWA_API_KEY>
-   curl -s -X POST localhost:2785/api/sessions -H "X-API-Key: $KEY" \
-        -H 'Content-Type: application/json' -d '{"name":"kulmax"}'
-   curl -s -X POST localhost:2785/api/sessions/kulmax/start -H "X-API-Key: $KEY"
-   curl -s localhost:2785/api/sessions/kulmax/qr -H "X-API-Key: $KEY"   # qrCode = PNG data URL
-   curl -s localhost:2785/api/sessions/kulmax -H "X-API-Key: $KEY"      # status: ready
-   ```
-5. Turn sending on: `WHATSAPP_BACKEND=openwa` in `.env`, then `dc up -d api worker`.
-6. Check: Settings → Notifications in the staff app shows WhatsApp connected (the worker checks
-   every 5 minutes). Every message, sent or failed, is in the notification log.
+1. In `.env`: set `OPENWA_API_KEY` (`openssl rand -hex 24`), `OPENWA_SESSION=kulmax` and
+   `WHATSAPP_BACKEND=openwa` (`OPENWA_URL` stays `http://openwa:2785` inside this stack).
+2. Start it: `dc up -d openwa`, check `dc logs -f openwa` until it listens on 2785, then
+   `dc up -d api worker`.
+3. Link the alert phone **from the staff app**: log in as admin → Settings → Notifications →
+   **Connect WhatsApp**. Scan the QR code with the WhatsApp app of the alert phone (Linked devices
+   → Link a device). The page turns to "Connected" and shows the number. Kulmax creates and starts
+   the OpenWA session itself; no tunnel or OpenWA dashboard needed.
+4. To use another number: **Disconnect** on the same page, then Connect again with the new phone.
+
+If the page says the WhatsApp service is not reachable, check `dc ps openwa` and `OPENWA_URL`; an
+error 401 means `OPENWA_API_KEY` does not match the key OpenWA uses. Every message, sent or failed,
+is in the notification log on the same page.
 
 If the phone is logged out or WhatsApp drops the link, the bell shows "WhatsApp alerts are not
-going out": repeat step 4. The session lives in the `openwa_data` volume: keep it (and include it
-in backups if you want to avoid re-scanning after a server rebuild).
+going out": Connect again in Settings → Notifications. The session lives in the `openwa_data`
+volume: keep it (and include it in backups if you want to avoid re-scanning after a server
+rebuild).
 
 ## 4. Not set up yet
 - **Email**: not sent yet (Phase 6). With `PRINT_CLIENT_EMAILS=true`, signup-verification and

@@ -60,6 +60,13 @@ class BusinessRuleError(AppError):
     code = "business_rule_violation"
 
 
+class UpstreamError(AppError):
+    """A service Kulmax depends on (e.g. the WhatsApp gateway) refused or could not be reached."""
+
+    status_code = status.HTTP_502_BAD_GATEWAY
+    code = "upstream_error"
+
+
 class RateLimitedError(AppError):
     status_code = status.HTTP_429_TOO_MANY_REQUESTS
     code = "rate_limited"
@@ -129,6 +136,9 @@ ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     409: {"model": ErrorResponse},
     422: {"model": ErrorResponse},
 }
+
+# For routes that call another service (e.g. the WhatsApp gateway).
+UPSTREAM_RESPONSES: dict[int | str, dict[str, Any]] = {502: {"model": ErrorResponse}}
 
 # For routes that are rate-limited.
 RATE_LIMITED_RESPONSES: dict[int | str, dict[str, Any]] = {429: {"model": ErrorResponse}}

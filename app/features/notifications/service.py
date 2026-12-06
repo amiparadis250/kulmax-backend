@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.core.errors import BusinessRuleError, NotFoundError
+from app.core.errors import BusinessRuleError, NotFoundError, UpstreamError
 from app.core.pagination import PageParams
 from app.core.time import utcnow
 from app.features.incidents import service as incidents_service
@@ -27,9 +27,18 @@ from app.features.notifications.models import (
 from app.features.notifications.schemas import (
     NotificationSettingsRead,
     NotificationSettingsUpdate,
+    WhatsAppQrRead,
     WhatsAppStatusRead,
 )
-from app.features.notifications.whatsapp import READY, Notifier, chat_id, get_notifier
+from app.features.notifications.whatsapp import (
+    READY,
+    Notifier,
+    SessionInfo,
+    WhatsAppGatewayError,
+    backend_name,
+    chat_id,
+    get_notifier,
+)
 from app.features.users import service as users_service
 
 MAX_ATTEMPTS = 3
@@ -160,14 +169,59 @@ async def update_settings(
     return NotificationSettingsRead.model_validate(row)
 
 
-async def whatsapp_status(session: AsyncSession) -> WhatsAppStatusRead:
-    row = await repository.settings(session)
-    await session.commit()
+# --- linking the alert number (admin, staff app → Settings → Notifications) ----------------------
+
+
+def _status_read(info: SessionInfo, checked_at: datetime) -> WhatsAppStatusRead:
     return WhatsAppStatusRead(
-        connected=row.whatsapp_status == READY,
-        status=row.whatsapp_status or "unknown",
-        checked_at=row.whatsapp_checked_at,
+        connected=info.status == READY,
+        status=info.status,
+        phone=info.phone,
+        name=info.name,
+        error=info.error,
+        backend=backend_name(),
+        checked_at=checked_at,
     )
+
+
+async def whatsapp_status(session: AsyncSession) -> WhatsAppStatusRead:
+    """Asked live from OpenWA (and remembered, like the worker's check)."""
+    now = utcnow()
+    info = await get_notifier().session_info()
+    await _record_session_status(session, info.status, now)
+    return _status_read(info, now)
+
+
+async def connect_whatsapp(session: AsyncSession) -> WhatsAppStatusRead:
+    """Create (first time) and start the OpenWA session; the QR code to scan follows."""
+    now = utcnow()
+    try:
+        info = await get_notifier().connect()
+    except WhatsAppGatewayError as exc:
+        raise UpstreamError(str(exc), code="whatsapp_gateway_error") from exc
+    await _record_session_status(session, info.status, now)
+    return _status_read(info, now)
+
+
+async def whatsapp_qr() -> WhatsAppQrRead:
+    notifier = get_notifier()
+    try:
+        qr = await notifier.qr_code()
+    except WhatsAppGatewayError as exc:
+        raise UpstreamError(str(exc), code="whatsapp_gateway_error") from exc
+    status = (await notifier.session_info()).status
+    return WhatsAppQrRead(qr_code=qr if status != READY else None, status=status)
+
+
+async def disconnect_whatsapp(session: AsyncSession) -> WhatsAppStatusRead:
+    """Unlink the phone so another number can be linked. Alerts stay in the bell meanwhile."""
+    now = utcnow()
+    try:
+        info = await get_notifier().disconnect()
+    except WhatsAppGatewayError as exc:
+        raise UpstreamError(str(exc), code="whatsapp_gateway_error") from exc
+    await _record_session_status(session, info.status, now)
+    return _status_read(info, now)
 
 
 async def list_log(
@@ -391,17 +445,23 @@ async def send_next_whatsapp(
 async def check_whatsapp_session(
     session: AsyncSession, now: datetime | None = None, notifier: Notifier | None = None
 ) -> str:
-    """The worker's session check: remember the status, and put one entry in the bell when the
-    WhatsApp connection drops (and one when it is back)."""
+    """The worker's session check (every 5 minutes); see `_record_session_status`."""
     now = now or utcnow()
+    status = (await (notifier or get_notifier()).session_info()).status
+    await _record_session_status(session, status, now)
+    return status
+
+
+async def _record_session_status(session: AsyncSession, status: str, now: datetime) -> None:
+    """Remember the status, and put one entry in the bell when the WhatsApp connection drops
+    (and one when it is back)."""
     settings = await repository.settings(session)
-    status = await (notifier or get_notifier()).session_status()
     before = settings.whatsapp_status
     settings.whatsapp_status = status[:30]
     settings.whatsapp_checked_at = now
     await session.commit()
     if not settings.whatsapp_enabled:
-        return status
+        return
     if status != READY and before in (None, READY):
         await add_feed_entry(
             session,
@@ -410,7 +470,7 @@ async def check_whatsapp_session(
             subject="WhatsApp alerts are not going out",
             message=(
                 f"The WhatsApp connection is '{status}'. Alerts still reach this bell. "
-                "An admin should reconnect WhatsApp (scan the QR code in OpenWA)."
+                "An admin should reconnect WhatsApp in Settings → Notifications."
             ),
         )
     elif status == READY and before not in (None, READY):
@@ -421,4 +481,3 @@ async def check_whatsapp_session(
             subject="WhatsApp alerts are back",
             message="The WhatsApp connection is ready again.",
         )
-    return status

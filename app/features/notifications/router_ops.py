@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import CurrentUser, require_roles
 from app.core.db import get_session
-from app.core.errors import ERROR_RESPONSES
+from app.core.errors import ERROR_RESPONSES, UPSTREAM_RESPONSES
 from app.core.pagination import Page, PageParams, page_params
 from app.core.roles import ADMINS, ALL_ROLES, Role
 from app.features.notifications import service
@@ -18,6 +18,7 @@ from app.features.notifications.schemas import (
     NotificationLogRead,
     NotificationSettingsRead,
     NotificationSettingsUpdate,
+    WhatsAppQrRead,
     WhatsAppStatusRead,
 )
 
@@ -72,8 +73,38 @@ async def update_settings(
 
 @router.get("/whatsapp/status", response_model=WhatsAppStatusRead, dependencies=ADMIN)
 async def whatsapp_status(session: AsyncSession = Depends(get_session)) -> WhatsAppStatusRead:
-    """The OpenWA session status the worker last saw (checked every 5 minutes)."""
+    """The alert number's WhatsApp connection, asked live from OpenWA."""
     return await service.whatsapp_status(session)
+
+
+@router.post(
+    "/whatsapp/connect",
+    response_model=WhatsAppStatusRead,
+    dependencies=ADMIN,
+    responses=UPSTREAM_RESPONSES,
+)
+async def connect_whatsapp(session: AsyncSession = Depends(get_session)) -> WhatsAppStatusRead:
+    """Start linking the alert number: then poll `/whatsapp/qr` and scan the code."""
+    return await service.connect_whatsapp(session)
+
+
+@router.get(
+    "/whatsapp/qr", response_model=WhatsAppQrRead, dependencies=ADMIN, responses=UPSTREAM_RESPONSES
+)
+async def whatsapp_qr() -> WhatsAppQrRead:
+    """The QR code to scan with WhatsApp → Linked devices (it changes every ~20 s)."""
+    return await service.whatsapp_qr()
+
+
+@router.post(
+    "/whatsapp/disconnect",
+    response_model=WhatsAppStatusRead,
+    dependencies=ADMIN,
+    responses=UPSTREAM_RESPONSES,
+)
+async def disconnect_whatsapp(session: AsyncSession = Depends(get_session)) -> WhatsAppStatusRead:
+    """Unlink the alert number (to link another one)."""
+    return await service.disconnect_whatsapp(session)
 
 
 @router.get("/log", response_model=Page[NotificationLogRead], dependencies=ADMIN)

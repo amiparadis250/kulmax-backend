@@ -44,6 +44,19 @@ base `/api`, header `X-API-Key` (master key from `API_MASTER_KEY`, also written 
 `POST /api/sessions/{session}/messages/send-text` `{"chatId": "2507…@c.us", "text": "…"}` → 201
 (accepted, not delivered). Status: `GET /api/sessions/{session}` → `status` in created,
 initializing, qr_ready, authenticating, ready, disconnected, action_required, failed.
+**Session routes take the session id (a UUID OpenWA assigns), not its name** (re-checked
+2026-12-06): Kulmax looks the id up from `OPENWA_SESSION` with `GET /api/sessions?name=` before
+every call. Linking: `POST /api/sessions {"name"}` (first time), `POST /api/sessions/{id}/start`,
+`GET /api/sessions/{id}/qr` → `{qrCode: "data:image/png;base64,…"}` (400 while none), unlink
+`POST /api/sessions/{id}/logout` (needs a running session; otherwise `DELETE /api/sessions/{id}`).
+
+**Linking the alert number from the staff app (owner decision 2026-12-06):** the admin connects
+the WhatsApp number in Settings → Notifications, not in OpenWA's own dashboard. Connect → Kulmax
+creates (if missing) and starts the session → the page shows the QR code (refreshed every few
+seconds) → the admin scans it on the alert phone (WhatsApp → Linked devices) → `ready`, the page
+shows the linked number. Disconnect unlinks it so another number can be linked. The browser never
+talks to OpenWA; the API key stays on the server. OpenWA refusing or unreachable → `502
+whatsapp_gateway_error` with OpenWA's reason.
 
 **Config:** `WHATSAPP_BACKEND` (`fake` | `openwa`; `fake` in development and tests: logs and
 stores, never sends), `OPENWA_URL`, `OPENWA_API_KEY`, `OPENWA_SESSION` (default `kulmax`),
@@ -55,7 +68,12 @@ until email exists). `whatsapp_enabled = false` → alerts reach the bell only. 
 the last OpenWA status the worker saw.
 
 **Endpoints (admin):** `GET`/`PUT /ops/notifications/settings` → `NotificationSettingsRead`;
-`GET /ops/notifications/whatsapp/status` → {connected, status, checked_at};
+`GET /ops/notifications/whatsapp/status` → {connected, status, phone, name, error, backend
+(`openwa` | `fake`), checked_at}, asked live from OpenWA (`not_created`, `unreachable`,
+`error_<http status>` added to OpenWA's statuses); `POST /ops/notifications/whatsapp/connect` →
+the same; `GET /ops/notifications/whatsapp/qr` → {qr_code (data URL or null), status};
+`POST /ops/notifications/whatsapp/disconnect` → the same as status. Every status read is
+remembered like the worker's check (same bell entries on drop / recovery).
 `GET /ops/notifications/log` (page, limit, channel, status, incident_id) → `Page[NotificationLogRead]`.
 The bell (`/feed`) hides alert / reminder / system entries from the accountant (ADR 0007).
 

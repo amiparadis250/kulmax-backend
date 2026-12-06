@@ -2,7 +2,7 @@
 
 import uuid
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -44,11 +44,26 @@ class NotificationSettingsUpdate(BaseModel):
 
 
 class WhatsAppStatusRead(BaseModel):
-    """`connected` = the OpenWA session is `ready`; `status` = what the worker last saw."""
+    """The alert number, asked live from OpenWA. `connected` = the session is `ready`; `status` is
+    OpenWA's (or `not_created`, `unreachable`, `error_<http status>`); `phone` (digits) and `name`
+    once a phone is linked; `error` = OpenWA's reason when it failed; `backend` = `fake` when
+    nothing is really sent (development)."""
 
     connected: bool
     status: str
+    phone: str | None = None
+    name: str | None = None
+    error: str | None = None
+    backend: Literal["openwa", "fake"]
     checked_at: datetime | None
+
+
+class WhatsAppQrRead(BaseModel):
+    """`qr_code` = a PNG data URL to show and scan, or null while there is none (starting, or
+    linked already)."""
+
+    qr_code: str | None
+    status: str
 
 
 class NotificationLogRead(BaseModel):

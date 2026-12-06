@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator
 from datetime import timedelta
 from typing import Any
 
+import httpx
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
@@ -14,7 +15,13 @@ from app.core.time import utcnow
 from app.features.incidents import service as incidents_service
 from app.features.notifications import service
 from app.features.notifications.models import Channel, DeliveryStatus, Notification
-from app.features.notifications.whatsapp import FakeNotifier, chat_id, override_notifier
+from app.features.notifications.whatsapp import (
+    FakeNotifier,
+    OpenWANotifier,
+    WhatsAppGatewayError,
+    chat_id,
+    override_notifier,
+)
 from app.features.users.models import User
 from tests.conftest import MakeUser, auth_headers
 from tests.fleet import (
@@ -287,3 +294,163 @@ async def test_settings_status_and_log_are_admin_only(
         other = auth_headers(team[who])
         for path in ("/settings", "/whatsapp/status", "/log"):
             assert (await client.get(f"{NOTIFY}{path}", headers=other)).status_code == 403
+
+
+# --- linking the alert number from the staff app --------------------------------------------------
+
+
+async def test_admin_links_the_alert_number(
+    client: AsyncClient, session: AsyncSession, admin: User, fake: FakeNotifier
+) -> None:
+    h = auth_headers(admin)
+    fake.status = "not_created"
+    status = (await client.get(f"{NOTIFY}/whatsapp/status", headers=h)).json()
+    assert status["connected"] is False
+    assert status["status"] == "not_created"
+    assert status["backend"] == "fake"
+    qr = (await client.get(f"{NOTIFY}/whatsapp/qr", headers=h)).json()
+    assert qr == {"qr_code": None, "status": "not_created"}
+
+    started = (await client.post(f"{NOTIFY}/whatsapp/connect", headers=h)).json()
+    assert started["status"] == "qr_ready"
+    qr = (await client.get(f"{NOTIFY}/whatsapp/qr", headers=h)).json()
+    assert qr["qr_code"].startswith("data:image/png;base64,")
+
+    fake.status = "ready"  # the phone scanned it
+    linked = (await client.get(f"{NOTIFY}/whatsapp/status", headers=h)).json()
+    assert linked["connected"] is True
+    assert linked["phone"] == "250700000000"
+    assert (await client.get(f"{NOTIFY}/whatsapp/qr", headers=h)).json()["qr_code"] is None
+
+    bell = (await client.get(f"{NOTIFY}/feed", headers=h)).json()
+    assert sorted(e["template"] for e in bell["items"]) == [
+        "whatsapp_connected",
+        "whatsapp_disconnected",
+    ]
+
+    gone = (await client.post(f"{NOTIFY}/whatsapp/disconnect", headers=h)).json()
+    assert gone["connected"] is False
+    assert gone["status"] == "not_created"
+
+
+async def test_gateway_errors_are_502(
+    client: AsyncClient, admin: User, fake: FakeNotifier, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def refuse() -> None:
+        raise WhatsAppGatewayError("OpenWA 401: Invalid API key")
+
+    monkeypatch.setattr(fake, "connect", refuse)
+    r = await client.post(f"{NOTIFY}/whatsapp/connect", headers=auth_headers(admin))
+    assert r.status_code == 502
+    assert r.json()["error"]["code"] == "whatsapp_gateway_error"
+    assert "Invalid API key" in r.json()["error"]["message"]
+
+
+async def test_linking_is_admin_only(
+    client: AsyncClient, team: dict[str, User], fake: FakeNotifier
+) -> None:
+    for who in ("dispatcher", "accountant"):
+        h = auth_headers(team[who])
+        assert (await client.get(f"{NOTIFY}/whatsapp/qr", headers=h)).status_code == 403
+        for path in ("/whatsapp/connect", "/whatsapp/disconnect"):
+            assert (await client.post(f"{NOTIFY}{path}", headers=h)).status_code == 403
+
+
+# --- the real OpenWA client, against a fake OpenWA (httpx.MockTransport) --------------------------
+
+SESSION_ID = "8f3c2b1a-9d4e-4c7a-8b2f-1e6d5a4c3b2a"
+
+
+class FakeOpenWA:
+    """Just enough of OpenWA's session API: routes take the session id, not its name."""
+
+    def __init__(self) -> None:
+        self.session: dict[str, Any] | None = None
+        self.calls: list[str] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.calls.append(f"{request.method} {request.url.path}")
+        assert request.headers["X-API-Key"] == "secret"
+        path, s = request.url.path, self.session
+        if request.method == "GET" and path == "/api/sessions":
+            match = s is not None and request.url.params["name"] == s["name"]
+            return httpx.Response(200, json=[s] if match else [])
+        if request.method == "POST" and path == "/api/sessions":
+            self.session = {"id": SESSION_ID, "name": "kulmax", "status": "created"}
+            self.session |= {"phone": None, "pushName": None, "engineLoaded": False}
+            return httpx.Response(201, json=self.session)
+        prefix = f"/api/sessions/{SESSION_ID}"
+        if s is None or not path.startswith(prefix):
+            return httpx.Response(404, json={"message": "Session not found"})
+        action = path.removeprefix(prefix)
+        if action == "/start":
+            s |= {"status": "qr_ready", "engineLoaded": True}
+            return httpx.Response(200, json=s)
+        if action == "/qr":
+            if s["status"] != "qr_ready":
+                return httpx.Response(400, json={"message": "QR not ready"})
+            return httpx.Response(
+                200, json={"qrCode": "data:image/png;base64,QR", "status": "qr_ready"}
+            )
+        if action == "/messages/send-text":
+            assert request.headers["Idempotency-Key"] == "n1"
+            return httpx.Response(201, json={"id": "m1"})
+        if action == "/logout":
+            s |= {"status": "disconnected", "engineLoaded": False, "phone": None}
+            return httpx.Response(200, json={"success": True})
+        if action == "":
+            return httpx.Response(200, json=s)
+        return httpx.Response(404, json={"message": "no route"})
+
+
+async def test_openwa_client_finds_the_session_by_name() -> None:
+    openwa = FakeOpenWA()
+    notifier = OpenWANotifier(
+        "http://openwa:2785", "secret", "kulmax", transport=httpx.MockTransport(openwa)
+    )
+    assert (await notifier.session_info()).status == "not_created"
+    assert (await notifier.send("250788100001@c.us", "hi", "n1")).ok is False
+
+    started = await notifier.connect()
+    assert started.status == "qr_ready"
+    assert "POST /api/sessions" in openwa.calls
+    assert f"POST /api/sessions/{SESSION_ID}/start" in openwa.calls
+    assert await notifier.qr_code() == "data:image/png;base64,QR"
+
+    assert openwa.session is not None
+    openwa.session |= {"status": "ready", "phone": "250788999000", "pushName": "Kulmax Alerts"}
+    info = await notifier.session_info()
+    assert (info.status, info.phone, info.name) == ("ready", "250788999000", "Kulmax Alerts")
+    assert await notifier.qr_code() is None
+    assert (await notifier.connect()).status == "ready"  # linked already: nothing restarted
+    assert openwa.calls.count(f"POST /api/sessions/{SESSION_ID}/start") == 1
+
+    assert (await notifier.send("250788100001@c.us", "hi", "n1")).ok is True
+    assert f"POST /api/sessions/{SESSION_ID}/messages/send-text" in openwa.calls
+
+    assert (await notifier.disconnect()).status == "disconnected"
+
+
+async def test_openwa_client_reports_a_bad_key_and_no_gateway() -> None:
+    refused = OpenWANotifier(
+        "http://openwa:2785",
+        "wrong",
+        "kulmax",
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(401, json={"message": "Invalid API key"})
+        ),
+    )
+    assert (await refused.session_info()).status == "error_401"
+    with pytest.raises(WhatsAppGatewayError, match="Invalid API key"):
+        await refused.connect()
+
+    def down(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    offline = OpenWANotifier(
+        "http://openwa:2785", "k", "kulmax", transport=httpx.MockTransport(down)
+    )
+    assert (await offline.session_info()).status == "unreachable"
+    assert (await offline.send("250788100001@c.us", "hi", "n1")).error == (
+        "OpenWA unreachable: ConnectError"
+    )
