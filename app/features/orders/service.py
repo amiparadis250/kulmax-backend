@@ -839,6 +839,16 @@ async def references_by_ids(session: AsyncSession, ids: set[uuid.UUID]) -> dict[
 # --- for `incidents` and the truck page ---------------------------------------------------------
 
 
+OPEN_STATUSES = (OrderStatus.PENDING, OrderStatus.CONFIRMED, OrderStatus.DISPATCHED)
+
+
+async def dashboard_counts(session: AsyncSession) -> dict[OrderStatus, int]:
+    """Dashboard: pending / confirmed / dispatched now, and the final statuses reached today."""
+    return await repository.counts_by_status(
+        session, OPEN_STATUSES, business_day_start_utc(business_today())
+    )
+
+
 async def carried_order(session: AsyncSession, vehicle_id: uuid.UUID) -> Order | None:
     """The order this truck is carrying now: its latest `dispatched` order (None when empty)."""
     return await repository.carried_by_vehicle(session, vehicle_id)

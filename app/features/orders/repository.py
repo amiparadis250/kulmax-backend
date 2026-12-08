@@ -235,3 +235,19 @@ async def carried_by_vehicle(session: AsyncSession, vehicle_id: uuid.UUID) -> Or
         .limit(1)
     )
     return result.scalar_one_or_none()
+
+
+async def counts_by_status(
+    session: AsyncSession, open_statuses: Sequence[OrderStatus], since: datetime
+) -> dict[OrderStatus, int]:
+    """Orders per status: every order in `open_statuses`, the others only if changed since
+    `since` (the dashboard: work in progress, plus what was finished today)."""
+    result = await session.execute(
+        select(Order.status, func.count())
+        .where(or_(Order.status.in_(list(open_statuses)), Order.updated_at >= since))
+        .group_by(Order.status)
+    )
+    counts = {status: 0 for status in OrderStatus}
+    for status, n in result.all():
+        counts[status] = n
+    return counts
