@@ -1,5 +1,5 @@
 # Sales
-Status: implemented (Phase 3, 2026-12-02)
+Status: implemented (Phase 3, 2026-12-02); client, category and estimated distance added 2026-12-06
 
 ## Purpose
 A sale is **money received**, entered by hand. It is either a **payment for an order** (a
@@ -112,6 +112,54 @@ note, recorded_by, recorded_by_name, edited_at, edited_by_name, created_at.
 
 - [x] A wrong sale is corrected; edited_by / edited_at set; old and new order totals follow
 - [x] Client sees payments on their order (other client → 404) and a payment-received email is queued
+
+## Client, category and estimated distance (owner decisions 2026-12-06)
+Every sale can say **who paid**, **what kind of goods** it was for, and **roughly how far** the trip was.
+
+**Client.** A payment for an order takes the order's client: its account (`client_id`) when the
+order has one, otherwise the order's company or contact name and phone (copied into
+`client_name` / `client_phone`). Sending client fields together with `order_id` → 422
+`client_from_order`. A one-off sale names the client one of two ways, or not at all: an
+existing client account (`client_id`, must exist; unknown → 422) **or** a typed `client_name`
+(+ optional `client_phone`) for a walk-in without an account; both at once → 422.
+`SaleRead.client_name` is the account's company name (or full name) for an account, else the
+typed or copied name.
+
+**Category.** Admin-and-accountant-managed list (`sale_categories`): whoever records sales
+manages categories (owner, 2026-12-06). Seeded: Fresh, Frozen, Chilled, Dry. Names are unique
+ignoring case (409 `category_exists`), 1–60 characters. Never deleted: a category in use is
+**deactivated**; it stays on old sales but can't be chosen for new ones. **Required on every new
+sale**; sales recorded before 2026-12-06 have none. Choosing an unknown or inactive category →
+422 on `category_id` (an inactive one already on the sale may stay when correcting it).
+
+**Estimated distance.** `estimated_distance_km`: a rough trip distance typed by staff, **not an
+exact or measured distance** (owner, 2026-12-06), optional, 0 < km ≤ 5000,
+one decimal. No map lookup (owner: typed in km for now).
+
+`sales` gains: `category_id` uuid fk sale_categories (nullable, indexed), `client_name`
+varchar(255) null, `client_phone` varchar(30) null, `estimated_distance_km` numeric(6,1) null (CHECK
+> 0 and ≤ 5000). Existing payments on orders without an account get the order's name and phone
+copied in by the migration.
+
+`sale_categories`: id, name varchar(60) (unique on lower(name)), is_active (default true),
+created_at, updated_at.
+
+| method | path | roles | request | response | errors |
+|---|---|---|---|---|---|
+| GET | `/ops/sale-categories` | admin, accountant | `include_inactive` (default false) | `SaleCategoryRead[]` {id, name, is_active, sales_count}, by name | 403 |
+| POST | `/ops/sale-categories` | admin, accountant | {name} | 201 `SaleCategoryRead` | 409 `category_exists`, 422 |
+| PATCH | `/ops/sale-categories/{id}` | admin, accountant | {name?, is_active?} | `SaleCategoryRead` | 404, 409, 422 |
+
+`SaleCreate` / `SaleUpdate` gain `category_id` (required on create), `client_id?`,
+`client_name?`, `client_phone?`, `estimated_distance_km?`. `SaleRead` gains `client_id`, `client_name`,
+`client_phone`, `category_id`, `category_name`, `estimated_distance_km`. `GET /ops/sales` gains filters
+`category_id` and `client_id`. The client portal's payment view does not change.
+
+- [x] Category required on a new sale; unknown or inactive → 422; categories listed, added, renamed, deactivated by admin and accountant; duplicate name → 409; dispatcher → 403
+- [x] One-off sale with a client account, with a typed name, or with nobody; both → 422
+- [x] Payment for an order takes the order's client (account, or its copied name); client fields with an order → 422
+- [x] Estimated distance optional, ≤ 0 or > 5000 → 422; returned as a number
+- [x] List filters by category and client
 
 ## Open questions
 - Deferred to Phase 6 (owner, 2026-12-01/02): refunds and "refund needed", credit warning at

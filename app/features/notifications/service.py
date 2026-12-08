@@ -4,6 +4,7 @@ The staff dashboard feed (the bell), queued client emails, and staff WhatsApp al
 reminders (Phase 6a). See docs/specs/notifications.md.
 """
 
+import logging
 import uuid
 from collections.abc import Sequence
 from datetime import datetime, timedelta
@@ -18,7 +19,9 @@ from app.core.time import utcnow
 from app.features.incidents import service as incidents_service
 from app.features.incidents.models import IncidentStatus
 from app.features.incidents.schemas import IncidentRead
-from app.features.notifications import alerts, repository
+from app.features.notifications import alerts, email_html, repository
+from app.features.notifications.mailer import EmailSender, get_email_sender, sender_address
+from app.features.notifications.mailer import backend_name as email_backend
 from app.features.notifications.models import (
     Channel,
     DeliveryStatus,
@@ -26,6 +29,8 @@ from app.features.notifications.models import (
     NotificationKind,
 )
 from app.features.notifications.schemas import (
+    EmailStatusRead,
+    EmailTestSend,
     NotificationSettingsRead,
     NotificationSettingsUpdate,
     WhatsAppQrRead,
@@ -42,6 +47,8 @@ from app.features.notifications.whatsapp import (
     get_notifier,
 )
 from app.features.users import service as users_service
+
+logger = logging.getLogger(__name__)
 
 MAX_ATTEMPTS = 3
 RETRY_AFTER = timedelta(minutes=1)
@@ -124,13 +131,47 @@ async def queue_client_email(
     message: str,
     order_id: uuid.UUID | None = None,
 ) -> Notification:
-    """Queue an email to a client. Sending (email provider + worker) comes in Phase 6; until then
-    the row waits in the log as `queued`."""
-    entry = Notification(
+    """Queue an order email to a client; the worker's `send_email_queue` sends it."""
+    return await queue_email(
+        session,
         kind=NotificationKind.CLIENT_ORDER,
         template=template,
-        channel=Channel.EMAIL,
+        address=address,
+        subject=subject,
+        message=message,
         recipient_client_id=client_id,
+        order_id=order_id,
+    )
+
+
+# --- email ---------------------------------------------------------------------------------------
+
+
+REDACTED = "[redacted]"
+
+
+async def queue_email(
+    session: AsyncSession,
+    *,
+    kind: NotificationKind,
+    template: str,
+    address: str,
+    subject: str,
+    message: str,
+    sensitive: bool = False,
+    recipient_user_id: uuid.UUID | None = None,
+    recipient_client_id: uuid.UUID | None = None,
+    order_id: uuid.UUID | None = None,
+) -> Notification:
+    """Log one email as `queued` (commits). `sensitive` emails (confirm / reset links) have their
+    text replaced by `[redacted]` once sent or given up on."""
+    entry = Notification(
+        kind=kind,
+        template=template,
+        channel=Channel.EMAIL,
+        sensitive=sensitive,
+        recipient_user_id=recipient_user_id,
+        recipient_client_id=recipient_client_id,
         recipient_address=address,
         subject=subject,
         message=message,
@@ -141,6 +182,113 @@ async def queue_client_email(
     )
     session.add(entry)
     await session.commit()
+    return entry
+
+
+async def send_email(
+    session: AsyncSession,
+    entry: Notification,
+    *,
+    now: datetime | None = None,
+    sender: EmailSender | None = None,
+) -> bool:
+    """One attempt at a queued email (commits). A failure is retried by the worker a minute later,
+    up to 3 attempts. Returns True when the mail server accepted it."""
+    now = now or utcnow()
+    if entry.recipient_address is None or entry.subject is None:
+        entry.status = DeliveryStatus.FAILED
+        entry.error = "No address or subject"
+        await session.commit()
+        return False
+    result = await (sender or get_email_sender()).send(
+        entry.recipient_address,
+        entry.subject,
+        entry.message,
+        email_html.render(entry.template, entry.subject, entry.message),
+    )
+    entry.attempts += 1
+    what = f"'{entry.subject}' ({entry.template}) to {entry.recipient_address}"
+    if result.ok:
+        entry.status = DeliveryStatus.SENT
+        entry.sent_at = now
+        entry.error = None
+        if email_backend() == "fake":
+            logger.info("Email NOT really sent (EMAIL_BACKEND=fake): %s", what)
+        else:
+            logger.info("Email sent: %s", what)
+    else:
+        entry.error = result.error
+        if entry.attempts >= MAX_ATTEMPTS:
+            entry.status = DeliveryStatus.FAILED
+            logger.warning("Email FAILED, giving up: %s: %s", what, result.error)
+        else:
+            entry.send_after = now + RETRY_AFTER
+            logger.warning(
+                "Email FAILED (attempt %s of %s, retried by the worker): %s: %s",
+                entry.attempts,
+                MAX_ATTEMPTS,
+                what,
+                result.error,
+            )
+    if entry.sensitive and entry.status != DeliveryStatus.QUEUED:
+        entry.message = REDACTED
+    await session.commit()
+    return result.ok
+
+
+async def send_email_queue(
+    session: AsyncSession,
+    now: datetime | None = None,
+    sender: EmailSender | None = None,
+    batch: int = 20,
+) -> int:
+    """The worker's email job: send the queued emails that are due. Returns how many went out."""
+    now = now or utcnow()
+    sent = 0
+    for entry in await repository.due_emails(session, now, batch):
+        sent += await send_email(session, entry, now=now, sender=sender)
+    await session.commit()
+    return sent
+
+
+def email_status() -> EmailStatusRead:
+    settings = get_settings()
+    smtp = email_backend() == "smtp"
+    return EmailStatusRead(
+        backend=email_backend(),
+        from_address=sender_address() or None,
+        from_name=settings.email_from_name,
+        smtp_host=settings.smtp_host if smtp else None,
+    )
+
+
+EMAIL_TEST_TEXT = (
+    "This is a test email from Kulmax: emails from this address work.\n\n"
+    "Client account emails (confirm email, reset password) and order emails are sent from it."
+)
+
+
+async def send_email_test(
+    session: AsyncSession, user_id: uuid.UUID, data: EmailTestSend
+) -> Notification:
+    """Send one email right now (to your own address unless `to` is given) and log it."""
+    await rate_limit.hit(session, f"email_test:{user_id}", limit=TEST_LIMIT, window=TEST_WINDOW)
+    address = data.to or (await users_service.get_user(session, user_id)).email
+    entry = await queue_email(
+        session,
+        kind=NotificationKind.SYSTEM,
+        template="email_test",
+        address=address,
+        subject="Kulmax test email",
+        message=EMAIL_TEST_TEXT,
+        recipient_user_id=user_id if data.to is None else None,
+    )
+    ok = await send_email(session, entry)
+    if not ok:
+        # A test is one attempt: show the error now, don't retry it in the background.
+        entry.status = DeliveryStatus.FAILED
+        await session.commit()
+    await session.refresh(entry)
     return entry
 
 

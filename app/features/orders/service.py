@@ -861,6 +861,18 @@ async def backdate_dispatch_for_sample(
     await session.commit()
 
 
+async def backdate_for_import(session: AsyncSession, order_id: uuid.UUID, at: datetime) -> None:
+    """Imported history only (app/import_sales.py): a delivered order entered today gets the
+    real trip's day and time, so lists and reports show it when it happened."""
+    order = await get_order(session, order_id)
+    order.created_at = at
+    order.confirmed_at = at
+    order.dispatched_at = at
+    order.delivered_at = at
+    order.collection_date = at.date()
+    await session.commit()
+
+
 async def dispatched_cold_chain_orders(session: AsyncSession) -> Sequence[Order]:
     """Cold-chain orders on the road now, with their truck (the no-data check)."""
     return await repository.dispatched_cold_chain(session)

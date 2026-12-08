@@ -1,3 +1,4 @@
+import uuid
 from datetime import timedelta
 from typing import Any
 
@@ -19,6 +20,12 @@ from tests.features.orders.conftest import OPS_ORDERS, confirm_body, order_body
 
 SALES = "/api/v1/ops/sales"
 TODAY = business_today().isoformat()
+CATEGORY: dict[str, str] = {}
+
+
+@pytest.fixture(autouse=True)
+def _categories(sale_categories: dict[str, str]) -> None:
+    CATEGORY.update(sale_categories)
 
 
 async def _truck(http: AsyncClient, admin: User, plate: str = "RAE451B") -> str:
@@ -58,6 +65,7 @@ def _sale(**overrides: Any) -> dict[str, Any]:
         "amount": 100000,
         "payment_method": "mobile_money",
         "payment_reference": "MP123",
+        "category_id": CATEGORY["Fresh"],
     }
     body.update(overrides)
     return body
@@ -379,3 +387,183 @@ async def test_client_money_uses_real_payments(
         "owed_rwf": 0,
         "open_rwf": 200000,
     }
+
+
+# --- client, category, distance (2026-12-06) --------------------------------------------------
+
+CATEGORIES = "/api/v1/ops/sale-categories"
+
+
+async def test_category_is_required_and_must_be_in_use(
+    client: AsyncClient, admin: User, accountant: User
+) -> None:
+    truck = await _truck(client, admin)
+    h = auth_headers(accountant)
+    body = _sale(vehicle_id=truck)
+    del body["category_id"]
+    assert (await client.post(SALES, json=body, headers=h)).status_code == 422
+
+    unknown = await client.post(
+        SALES, json=_sale(vehicle_id=truck, category_id=str(uuid.uuid4())), headers=h
+    )
+    assert unknown.json()["error"]["details"]["fields"]["category_id"]
+
+    sale = (await client.post(SALES, json=_sale(vehicle_id=truck), headers=h)).json()
+    assert (sale["category_id"], sale["category_name"]) == (CATEGORY["Fresh"], "Fresh")
+
+    # deactivated: kept on the old sale (and its corrections), refused on new ones
+    off = await client.patch(
+        f"{CATEGORIES}/{CATEGORY['Fresh']}", json={"is_active": False}, headers=h
+    )
+    assert off.json() == {
+        "id": CATEGORY["Fresh"],
+        "name": "Fresh",
+        "is_active": False,
+        "sales_count": 1,
+    }
+    refused = await client.post(SALES, json=_sale(vehicle_id=truck), headers=h)
+    assert refused.status_code == 422
+    fixed = await client.patch(f"{SALES}/{sale['id']}", json={"amount": 5}, headers=h)
+    assert fixed.json()["category_name"] == "Fresh"
+    moved = await client.patch(
+        f"{SALES}/{sale['id']}", json={"category_id": CATEGORY["Frozen"]}, headers=h
+    )
+    assert moved.json()["category_name"] == "Frozen"
+
+
+async def test_admin_and_accountant_manage_categories(
+    client: AsyncClient, admin: User, accountant: User, staff: User
+) -> None:
+    h = auth_headers(accountant)
+    names = [c["name"] for c in (await client.get(CATEGORIES, headers=h)).json()]
+    assert names == ["Chilled", "Dry", "Fresh", "Frozen"]
+
+    made = await client.post(CATEGORIES, json={"name": "  Pharmaceuticals "}, headers=h)
+    assert made.status_code == 201
+    assert made.json()["name"] == "Pharmaceuticals"
+    dup = await client.post(CATEGORIES, json={"name": "frozen"}, headers=auth_headers(admin))
+    assert (dup.status_code, dup.json()["error"]["code"]) == (409, "category_exists")
+    renamed = await client.patch(
+        f"{CATEGORIES}/{made.json()['id']}", json={"name": "Medicines"}, headers=h
+    )
+    assert renamed.json()["name"] == "Medicines"
+    clash = await client.patch(
+        f"{CATEGORIES}/{made.json()['id']}", json={"name": "FRESH"}, headers=h
+    )
+    assert clash.status_code == 409
+    assert (await client.post(CATEGORIES, json={"name": ""}, headers=h)).status_code == 422
+
+    await client.patch(f"{CATEGORIES}/{made.json()['id']}", json={"is_active": False}, headers=h)
+    active = [c["name"] for c in (await client.get(CATEGORIES, headers=h)).json()]
+    assert "Medicines" not in active
+    every = (await client.get(CATEGORIES, params={"include_inactive": True}, headers=h)).json()
+    assert "Medicines" in [c["name"] for c in every]
+
+    d = auth_headers(staff)
+    assert (await client.get(CATEGORIES, headers=d)).status_code == 403
+    assert (await client.post(CATEGORIES, json={"name": "X"}, headers=d)).status_code == 403
+
+
+async def test_one_off_sale_client_account_typed_name_or_nobody(
+    client: AsyncClient, admin: User, make_client: MakeClient
+) -> None:
+    truck = await _truck(client, admin)
+    h = auth_headers(admin)
+    buyer = await make_client()
+    account = (
+        await client.post(SALES, json=_sale(vehicle_id=truck, client_id=str(buyer.id)), headers=h)
+    ).json()
+    assert account["client_id"] == str(buyer.id)
+    assert account["client_name"] == (buyer.company_name or buyer.full_name)
+    assert account["client_phone"] == buyer.phone
+
+    typed = (
+        await client.post(
+            SALES,
+            json=_sale(vehicle_id=truck, client_name=" Uwase Grace ", client_phone="0788000123"),
+            headers=h,
+        )
+    ).json()
+    assert (typed["client_id"], typed["client_name"], typed["client_phone"]) == (
+        None,
+        "Uwase Grace",
+        "0788000123",
+    )
+    nobody = (await client.post(SALES, json=_sale(vehicle_id=truck), headers=h)).json()
+    assert nobody["client_name"] is None
+
+    both = await client.post(
+        SALES,
+        json=_sale(vehicle_id=truck, client_id=str(buyer.id), client_name="X"),
+        headers=h,
+    )
+    assert both.status_code == 422
+    ghost = await client.post(
+        SALES, json=_sale(vehicle_id=truck, client_id=str(uuid.uuid4())), headers=h
+    )
+    assert ghost.json()["error"]["details"]["fields"]["client_id"]
+    phone_only = await client.post(
+        SALES, json=_sale(vehicle_id=truck, client_phone="0788"), headers=h
+    )
+    assert phone_only.status_code == 422
+
+    # correcting: the three client fields sent together replace the client
+    switched = await client.patch(
+        f"{SALES}/{typed['id']}",
+        json={"client_id": str(buyer.id), "client_name": None, "client_phone": None},
+        headers=h,
+    )
+    assert switched.json()["client_id"] == str(buyer.id)
+    kept = await client.patch(f"{SALES}/{switched.json()['id']}", json={"amount": 9}, headers=h)
+    assert kept.json()["client_id"] == str(buyer.id)
+
+    listed = (await client.get(SALES, params={"client_id": str(buyer.id)}, headers=h)).json()
+    assert listed["total"] == 2
+
+
+async def test_payment_takes_the_order_client(
+    client: AsyncClient, admin: User, staff: User, make_client: MakeClient
+) -> None:
+    h = auth_headers(admin)
+    buyer = await make_client()
+    with_account = await _confirmed_order(client, staff, buyer)
+    paid = (await client.post(SALES, json=_sale(order_id=with_account["id"]), headers=h)).json()
+    assert paid["client_id"] == str(buyer.id)
+
+    walk_in = await _confirmed_order(client, staff, None)
+    paid = (await client.post(SALES, json=_sale(order_id=walk_in["id"]), headers=h)).json()
+    assert (paid["client_id"], paid["client_name"], paid["client_phone"]) == (
+        None,
+        "Walk-in",
+        "+250788999000",  # orders keep phones in international form
+    )
+    refused = await client.post(
+        SALES, json=_sale(order_id=walk_in["id"], client_name="Someone else"), headers=h
+    )
+    assert (refused.status_code, refused.json()["error"]["code"]) == (422, "client_from_order")
+
+
+async def test_distance_and_category_filter(client: AsyncClient, admin: User) -> None:
+    truck = await _truck(client, admin)
+    h = auth_headers(admin)
+    sale = (
+        await client.post(
+            SALES, json=_sale(vehicle_id=truck, estimated_distance_km=112.46), headers=h
+        )
+    ).json()
+    assert sale["estimated_distance_km"] == 112.5
+    for bad in (0, -3, 5001, "far"):
+        r = await client.post(
+            SALES, json=_sale(vehicle_id=truck, estimated_distance_km=bad), headers=h
+        )
+        assert r.status_code == 422, bad
+    cleared = await client.patch(
+        f"{SALES}/{sale['id']}", json={"estimated_distance_km": None}, headers=h
+    )
+    assert cleared.json()["estimated_distance_km"] is None
+
+    await client.post(
+        SALES, json=_sale(vehicle_id=truck, category_id=CATEGORY["Frozen"]), headers=h
+    )
+    frozen = (await client.get(SALES, params={"category_id": CATEGORY["Frozen"]}, headers=h)).json()
+    assert [s["category_name"] for s in frozen["items"]] == ["Frozen"]

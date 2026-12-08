@@ -33,8 +33,12 @@ def _print(to: str, subject: str, body: str) -> None:
 
 
 async def _on_verification(event: VerificationRequested) -> None:
+    if event.code is not None:
+        body = f"Hello {event.full_name},\nYour confirmation code: {event.code}"
+        _print(event.email, f"{event.code} is your Kulmax confirmation code", body)
+        return
     link = f"{_portal_url}/verify-email?token={event.token}"
-    _print(event.email, "Confirm your email for Kulmax", f"Hello {event.full_name},\n{link}")
+    _print(event.email, "Confirm your new email for Kulmax", f"Hello {event.full_name},\n{link}")
 
 
 async def _on_reset(event: PasswordResetRequested) -> None:

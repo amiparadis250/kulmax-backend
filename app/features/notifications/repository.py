@@ -100,6 +100,22 @@ async def next_due_whatsapp(session: AsyncSession, now: datetime) -> Notificatio
     return result.scalar_one_or_none()
 
 
+async def due_emails(session: AsyncSession, now: datetime, limit: int) -> Sequence[Notification]:
+    """Queued emails that are due, oldest first, locked for sending."""
+    result = await session.execute(
+        select(Notification)
+        .where(
+            Notification.channel == Channel.EMAIL,
+            Notification.status == DeliveryStatus.QUEUED,
+            Notification.send_after <= now,
+        )
+        .order_by(Notification.send_after, Notification.created_at, Notification.id)
+        .limit(limit)
+        .with_for_update(skip_locked=True)
+    )
+    return result.scalars().all()
+
+
 async def last_whatsapp_sent_at(session: AsyncSession) -> datetime | None:
     return await session.scalar(
         select(func.max(Notification.sent_at)).where(Notification.channel == Channel.WHATSAPP)

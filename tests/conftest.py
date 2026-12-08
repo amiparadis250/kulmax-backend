@@ -11,6 +11,9 @@ import os
 # Before any `app` import: tests never run with development-only behaviour (e.g. the dev email
 # printer, which would print tokens). Database URLs still come from .env.
 os.environ["APP_ENV"] = "test"
+# Never really send from tests, whatever .env says (a developer's .env may hold the real mailbox).
+os.environ["EMAIL_BACKEND"] = "fake"
+os.environ["WHATSAPP_BACKEND"] = "fake"
 
 import asyncio
 import uuid
@@ -28,6 +31,7 @@ from app.core.config import get_settings
 from app.core.db import get_session, override_handler_session
 from app.core.roles import Role
 from app.core.security import create_token
+from app.features.notifications.mailer import fake_sender
 from app.features.users import service as users_service
 from app.features.users.models import User
 from app.features.users.schemas import UserCreate
@@ -122,6 +126,13 @@ def make_user(session: AsyncSession) -> MakeUser:
     return _make
 
 
+@pytest.fixture(autouse=True)
+def _empty_outbox() -> None:
+    """Every test starts with no emails sent and a working fake mail server."""
+    fake_sender.outbox = []
+    fake_sender.fail_with = None
+
+
 def auth_headers(user: User) -> dict[str, str]:
     token, _ = create_token(user.id, "access", audience="staff")
     return {"Authorization": f"Bearer {token}"}
@@ -144,3 +155,10 @@ async def accountant(make_user: MakeUser) -> User:
 
 # Client fixtures are shared by every feature that has client routes (orders, messages, ...).
 from tests.features.clients.conftest import make_client  # noqa: E402, F401
+
+
+@pytest.fixture
+async def sale_categories(session: AsyncSession) -> dict[str, str]:
+    """The seeded sale categories (migration 0016), name → id."""
+    rows = await session.execute(text("SELECT name, id FROM sale_categories"))
+    return {name: str(category_id) for name, category_id in rows.all()}

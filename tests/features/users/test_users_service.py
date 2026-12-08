@@ -71,3 +71,31 @@ async def test_seed_admin_does_not_change_an_existing_non_admin(
     )
     assert created is False
     assert user.role == Role.STAFF
+
+
+async def test_seed_user_creates_any_role_once(session: AsyncSession) -> None:
+    user, created = await service.seed_user(
+        session,
+        email="Dispatch@Kulmax.rw",
+        full_name="Jean Dispatcher",
+        role=Role.STAFF,
+        password="dispatch-pass-1",
+        phone="0788123456",
+    )
+    assert created is True
+    assert (user.email, user.role, user.phone, user.is_active) == (
+        "dispatch@kulmax.rw",
+        Role.STAFF,
+        "0788123456",
+        True,
+    )
+
+    again, created_again = await service.seed_user(
+        session,
+        email="dispatch@kulmax.rw",
+        full_name="Someone Else",
+        role=Role.ADMIN,
+        password="other-pass-123",
+    )
+    assert created_again is False
+    assert (again.id, again.role, again.full_name) == (user.id, Role.STAFF, "Jean Dispatcher")

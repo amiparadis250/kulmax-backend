@@ -27,6 +27,9 @@ from app.core.security import (
     generate_opaque_token,
     hash_opaque_token,
     hash_password,
+    new_otp_code,
+    otp_hash,
+    otp_matches,
     verify_password,
 )
 from app.core.time import utcnow
@@ -48,7 +51,9 @@ from app.features.clients.models import (
 )
 from app.features.clients.schemas import ClientTokenOut, ProfileUpdateIn, SignupIn
 
-VERIFY_EMAIL_TTL = timedelta(hours=48)
+VERIFY_EMAIL_TTL = timedelta(hours=48)  # email-change links
+VERIFY_CODE_TTL = timedelta(minutes=15)  # signup codes
+VERIFY_CODE_ATTEMPTS = (5, VERIFY_CODE_TTL)  # wrong codes per client, then wait or resend
 RESET_PASSWORD_TTL = timedelta(hours=1)
 
 # Rate limits (docs/specs/clients.md rule 13): (limit, window)
@@ -58,7 +63,7 @@ FORGOT_PER_EMAIL = (3, timedelta(hours=1))
 FORGOT_PER_IP = (20, timedelta(hours=1))
 RESEND_PER_CLIENT = (3, timedelta(hours=1))
 
-SIGNUP_MESSAGE = "Thanks! Check your email to verify your account."
+SIGNUP_MESSAGE = "Thanks! We emailed you a 6-digit code to confirm your email address."
 FORGOT_MESSAGE = "If an account exists for this email, we have sent a password reset link."
 
 
@@ -83,6 +88,25 @@ async def get_client(session: AsyncSession, client_id: uuid.UUID) -> Client:
 async def get_active_client(session: AsyncSession, client_id: uuid.UUID) -> Client | None:
     client = await repository.get_by_id(session, client_id)
     return client if client is not None and client.is_active else None
+
+
+@dataclass(frozen=True)
+class ClientContact:
+    """How other features (sales) show a client: company name or full name, and phone."""
+
+    name: str
+    phone: str
+
+
+async def contacts_by_ids(
+    session: AsyncSession, ids: set[uuid.UUID]
+) -> dict[uuid.UUID, ClientContact]:
+    if not ids:
+        return {}
+    return {
+        c.id: ClientContact(name=c.company_name or c.full_name, phone=c.phone)
+        for c in await repository.get_by_ids(session, ids)
+    }
 
 
 @dataclass(frozen=True)
@@ -134,6 +158,22 @@ def _new_action_token(
         )
     )
     return token
+
+
+def _new_verify_code(session: AsyncSession, client: Client) -> str:
+    """A 6-digit signup verification code, stored as a keyed hash bound to its row."""
+    code = new_otp_code()
+    row_id = uuid.uuid4()
+    session.add(
+        ClientActionToken(
+            id=row_id,
+            client_id=client.id,
+            purpose=ActionPurpose.VERIFY_EMAIL,
+            token_hash=otp_hash(str(row_id), code),
+            expires_at=utcnow() + VERIFY_CODE_TTL,
+        )
+    )
+    return code
 
 
 def _new_refresh_token(session: AsyncSession, client_id: uuid.UUID, family_id: uuid.UUID) -> str:
@@ -205,7 +245,7 @@ async def signup(session: AsyncSession, data: SignupIn, *, ip: str) -> str:
     )
     session.add(client)
     await session.flush()
-    token = _new_action_token(session, client, ActionPurpose.VERIFY_EMAIL, VERIFY_EMAIL_TTL)
+    code = _new_verify_code(session, client)
     await session.commit()
 
     await events.publish(
@@ -215,7 +255,7 @@ async def signup(session: AsyncSession, data: SignupIn, *, ip: str) -> str:
             email=client.email,
             full_name=client.full_name,
             reason="signup",
-            token=token,
+            code=code,
         ),
     )
     return SIGNUP_MESSAGE
@@ -229,6 +269,32 @@ async def verify_email(session: AsyncSession, token: str) -> Client:
             raise ConflictError("This email is already in use", code="email_taken")
         client.email = action.new_email
     client.email_verified_at = utcnow()
+    await session.commit()
+    await session.refresh(client)
+    return client
+
+
+async def verify_email_code(session: AsyncSession, client_id: uuid.UUID, code: str) -> Client:
+    """The signed-in client types the 6-digit code from the signup email (clients.md rule 3)."""
+    client = await get_client(session, client_id)
+    if client.email_verified:
+        raise ConflictError("Your email is already verified", code="already_verified")
+    await rate_limit.hit(
+        session,
+        f"client-verify-code:{client.id}",
+        limit=VERIFY_CODE_ATTEMPTS[0],
+        window=VERIFY_CODE_ATTEMPTS[1],
+    )
+    now = utcnow()
+    action = await repository.active_verify_code(session, client.id, now)
+    if action is None:
+        await session.commit()
+        raise BusinessRuleError("This code has expired. Send a new one.", code="code_expired")
+    if not otp_matches(action.token_hash, str(action.id), code):
+        await session.commit()
+        raise BusinessRuleError("That code is not right", code="invalid_code")
+    action.used_at = now
+    client.email_verified_at = now
     await session.commit()
     await session.refresh(client)
     return client
@@ -248,7 +314,7 @@ async def resend_verification(session: AsyncSession, client_id: uuid.UUID) -> No
     await repository.invalidate_unused_action_tokens(
         session, client.id, ActionPurpose.VERIFY_EMAIL, now
     )
-    token = _new_action_token(session, client, ActionPurpose.VERIFY_EMAIL, VERIFY_EMAIL_TTL)
+    code = _new_verify_code(session, client)
     await session.commit()
     await events.publish(
         VERIFICATION_REQUESTED,
@@ -257,7 +323,7 @@ async def resend_verification(session: AsyncSession, client_id: uuid.UUID) -> No
             email=client.email,
             full_name=client.full_name,
             reason="resend",
-            token=token,
+            code=code,
         ),
     )
 

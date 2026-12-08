@@ -18,7 +18,9 @@ class VerificationRequested:
     email: str  # where to send it (the NEW address for an email change)
     full_name: str
     reason: Literal["signup", "email_change", "resend"]
-    token: str = field(repr=False)
+    # Signup / resend: a 6-digit `code` to type in the portal. Email change: a link `token`.
+    token: str | None = field(default=None, repr=False)
+    code: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)

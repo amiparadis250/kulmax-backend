@@ -27,6 +27,7 @@ COPY --chown=kulmax alembic.ini tasks.py run.py ./
 COPY --chown=kulmax migrations ./migrations
 COPY --chown=kulmax app ./app
 COPY --chown=kulmax scripts ./scripts
+COPY --chown=kulmax seed_data ./seed_data
 USER kulmax
 
 EXPOSE 8000

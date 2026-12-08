@@ -456,6 +456,7 @@ async def seed(session: AsyncSession, password: str) -> None:
         print(f"Truck    {plate:<11} {kind.value}{' + device ' + device if device else ''}")
 
     # --- orders ---------------------------------------------------------------------
+    categories = [c.id for c in await sales_service.list_categories(session)]
     on_road = []
     for n, plan in enumerate(PLANS, start=1):
         order = await _create_order(session, plan, clients, dispatcher, today, n)
@@ -474,6 +475,8 @@ async def seed(session: AsyncSession, password: str) -> None:
                     payment_method=PAYMENT_METHODS[n % len(PAYMENT_METHODS)],
                     payment_reference=f"SAMPLE-{n:03d}",
                     note="Sample payment",
+                    category_id=categories[n % len(categories)],
+                    estimated_distance_km=float(40 + 15 * n),
                 ),
             )
         await _messages(session, plan, order, clients, dispatcher)
@@ -492,6 +495,10 @@ async def seed(session: AsyncSession, password: str) -> None:
             amount=35_000,
             payment_method=PaymentMethod.CASH,
             note="Sample one-off sale (walk-in customer)",
+            category_id=categories[0],
+            client_name="Uwase Grace",
+            client_phone="0788000123",
+            estimated_distance_km=12.5,
         ),
     )
     print("Sale     one-off walk-in sale")

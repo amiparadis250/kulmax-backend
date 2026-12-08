@@ -1,5 +1,6 @@
 # Notifications
-Status: Phase 6a implemented (2026-12-05): staff WhatsApp alerts; email sending still to come
+Status: Phase 6a implemented (2026-12-05): staff WhatsApp alerts. Email sending implemented
+2026-12-08 (SMTP: client account emails and order emails); staff incident emails still to come
 
 ## Purpose
 Tell the right people about incidents through WhatsApp (self-hosted OpenWA), email (HTTPS email
@@ -166,9 +167,27 @@ Orders without a `client_id` (walk-ins) produce no client emails.
 Client emails never contain `internal_notes`.
 
 Delivery: event handlers write `queued` email rows; the worker job `send_email_queue` sends
-them (every 15 s, up to 3 attempts, then `failed`). Config: `EMAIL_BACKEND` (`fake` |
-`http`), `EMAIL_FROM`, `EMAIL_API_URL`, `EMAIL_API_KEY`, `CLIENT_PORTAL_URL`. `fake` (default in
-development and tests) stores messages in memory / logs them instead of sending.
+them (every 15 s, up to 3 attempts, then `failed`). See "Sending email".
+
+## Sending email (2026-12-08, owner: the company's Titan mailbox)
+- `EmailSender` protocol (`mailer.py`): `SmtpSender` (stdlib `smtplib` in a thread, one
+  connection per email, plain text) and `FakeSender` (in-memory outbox; development, tests).
+  Config: `EMAIL_BACKEND` (`fake` | `smtp`), `SMTP_HOST` (`smtp.titan.email`), `SMTP_PORT`
+  (465), `SMTP_SECURITY` (`ssl` | `starttls`), `SMTP_USERNAME`, `SMTP_PASSWORD`, `EMAIL_FROM`
+  (default = username), `EMAIL_FROM_NAME` (`Kulmax`). The password is never returned by the API.
+- Email goes to **clients only** (owner 2026-12-08: no staff sign-in codes / 2FA). Clients
+  confirm their email once at signup (clients.md rule 3: unverified clients cannot order).
+- Sent **at once** (in the event handler, after logging; failures then go to the worker's
+  retries): `verify_email`, `password_reset`, `account_exists`. All three are `sensitive`: the
+  logged text becomes `[redacted]` once sent or failed.
+- Sent by the worker (`send_email_queue`): order emails such as `payment_received`.
+- `GET /notifications/email/status` (admin): backend, sender, SMTP host. `POST /notifications/email/test` (admin) {to?}: one email now to your own address (or
+  `to`), returned with `sent` / `failed` + error, not retried, 5 per 10 min.
+- In development the API also prints these emails to its console (`dev_email.py`).
+- Layout (owner 2026-12-08): each email is sent as plain text **and** branded HTML
+  (`email_html.py`: logo embedded as `cid:kulmax-logo`, white card with a heading; no footer)
+  In the text, a paragraph that is only a 6-digit code renders as
+  the big spaced code; a paragraph that is only a link renders as a green button.
 
 ## Business rules
 1. Recipients: active users with role admin who have a phone (WhatsApp) / email,
@@ -184,7 +203,8 @@ development and tests) stores messages in memory / logs them instead of sending.
 6. Every send attempt is logged: incident, recipient, channel, status, error, sent_at.
 7. If OpenWA reports the session disconnected, email all active admins once per disconnection
    (not every check), and log a `system` notification.
-8. Email goes through an HTTPS email API (not SMTP).
+8. Email goes through the company mailbox over SMTP (owner 2026-12-08; replaces "HTTPS email
+   API"). Another provider = a new `EmailSender` class.
 9. Channel failures never break incident creation (notifications react to events after commit).
 
 ## Events published / consumed
@@ -196,7 +216,7 @@ development and tests) stores messages in memory / logs them instead of sending.
 
 ## Jobs
 - `send_whatsapp_queue`: every few seconds, send the oldest due queued WhatsApp message.
-- `send_email_queue`: every 30 s, send queued emails.
+- `send_email_queue`: every 15 s, send queued emails that are due (retries a minute apart).
 - `send_reminders`: every minute, find open incidents due a reminder (rule 4).
 - `check_openwa_session`: every 5 min (rule 7).
 
@@ -206,10 +226,13 @@ Client emails (built first):
 - [ ] Email change sends the verification to the **new** address
 - [ ] Walk-in orders (no client_id) send no client email
 - [ ] No client email ever contains internal_notes; dispatched email contains plate and driver
-- [ ] Verify/reset bodies are redacted in the log after sending
+- [x] Verify/reset bodies are redacted in the log after sending
+- [x] Verify / reset / account-exists emails go out at once; a mail-server failure leaves them queued for retry
+- [x] Admin test email: sent / failed with the server's reason, rate-limited, admin only
+- [x] SMTP sender: logs in, From = "Kulmax <mailbox>", clear error on a wrong password or no connection
 - [ ] New order → staff dashboard entry + email to active admins
 - [ ] Client message → staff dashboard entry only; staff message → client email
-- [ ] `send_email_queue` sends queued emails, retries failures up to 3 times, logs status and error
+- [x] `send_email_queue` sends queued emails, retries failures up to 3 times, logs status and error
 - [ ] No client notification ever goes to WhatsApp
 
 Staff alerts (built with incidents):
@@ -232,7 +255,7 @@ Staff alerts (built with incidents):
   an email can be lost. Acceptable for now; a transactional outbox can fix it later.
 - **Should drivers also receive alerts?** (decides whether `notification_contacts` is built, or
   whether to use the driver phone from orders).
-- **Email provider** (Resend, Brevo, SendGrid, ...), sender address and domain — deferred.
+- ~~Email provider~~: decided 2026-12-08, the Titan mailbox over SMTP.
 - OpenWA deployment (Docker, `rmyndharis/openwa`, `ENGINE_TYPE=baileys`) — deferred with Docker.
 - Reminders for `acknowledged` but unresolved incidents? Draft: no.
 - Message language (English / Kinyarwanda / French) and exact wording.

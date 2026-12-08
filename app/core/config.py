@@ -50,9 +50,22 @@ class Settings(BaseSettings):
     # Never two WhatsApp messages closer than this (protects the number from being banned).
     whatsapp_send_gap_seconds: float = 4.0
 
-    # Email provider (Phase 6, not used yet): optional until email sending is built.
-    email_api_key: str = ""
+    # Email (notifications.md "Sending email"). `fake` records emails instead of sending
+    # (development, tests); `smtp` sends through a mailbox, e.g. Titan (Hostinger):
+    # smtp.titan.email, port 465 with `ssl` (or 587 with `starttls`).
+    email_backend: Literal["fake", "smtp"] = "fake"
+    smtp_host: str = "smtp.titan.email"
+    smtp_port: int = 465
+    smtp_security: Literal["ssl", "starttls"] = "ssl"
+    smtp_username: str = ""
+    smtp_password: str = ""
+    # Sender shown to recipients; the address defaults to SMTP_USERNAME (Titan only accepts the
+    # mailbox's own address or one of its aliases).
     email_from: str = ""
+    email_from_name: str = "Kulmax"
+    # Logo in emails: a public https address of the image. Empty = STAFF_APP_URL/kulmax-logo.png
+    # when that is https (production); otherwise (localhost) the logo is embedded in the email.
+    email_logo_url: str = ""
 
     seed_admin_password: str = ""
     # Password for the demo accounts created by `tasks.py seed-demo` (development only).

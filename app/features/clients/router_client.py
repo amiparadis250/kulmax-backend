@@ -5,7 +5,7 @@ from enum import Enum
 from fastapi import APIRouter, Depends, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import CurrentClient, get_current_client
+from app.core.auth import CurrentClient, get_current_client, get_verified_client
 from app.core.db import get_session
 from app.core.errors import ERROR_RESPONSES, RATE_LIMITED_RESPONSES
 from app.core.rate_limit import client_ip
@@ -22,6 +22,7 @@ from app.features.clients.schemas import (
     ResetPasswordIn,
     SignupIn,
     TokenIn,
+    VerifyCodeIn,
 )
 
 router = APIRouter(responses=ERROR_RESPONSES)
@@ -120,7 +121,25 @@ async def resend_verification(
     session: AsyncSession = Depends(get_session),
 ) -> MessageOut:
     await service.resend_verification(session, client.id)
-    return MessageOut(message="We have sent you a new verification link.")
+    return MessageOut(message="We have emailed you a new 6-digit code.")
+
+
+@router.post(
+    "/auth/verify-email-code",
+    response_model=ClientMeOut,
+    tags=AUTH,
+    responses=RATE_LIMITED_RESPONSES,
+)
+async def verify_email_code(
+    data: VerifyCodeIn,
+    client: CurrentClient = Depends(get_current_client),
+    session: AsyncSession = Depends(get_session),
+) -> ClientMeOut:
+    """Confirm the email with the 6-digit code sent at signup (or by resend-verification).
+    422 `invalid_code` / `code_expired`; 5 tries per 15 minutes, then 429."""
+    return ClientMeOut.model_validate(
+        await service.verify_email_code(session, client.id, data.code)
+    )
 
 
 @router.get("/me", response_model=ClientMeOut, tags=PROFILE)
@@ -134,7 +153,7 @@ async def get_me(
 @router.patch("/me", response_model=ClientMeOut, tags=PROFILE)
 async def update_me(
     data: ProfileUpdateIn,
-    client: CurrentClient = Depends(get_current_client),
+    client: CurrentClient = Depends(get_verified_client),
     session: AsyncSession = Depends(get_session),
 ) -> ClientMeOut:
     return ClientMeOut.model_validate(await service.update_profile(session, client.id, data))

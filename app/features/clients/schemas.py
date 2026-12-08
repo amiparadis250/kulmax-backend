@@ -84,6 +84,10 @@ class TokenIn(_In):
     token: str = Field(min_length=1, max_length=200)
 
 
+class VerifyCodeIn(_In):
+    code: str = Field(pattern=r"^\s*\d{6}\s*$", description="The 6-digit code from the email")
+
+
 class LoginIn(_In):
     # Plain str so a malformed email gets the same 401 as a wrong password.
     email: str = Field(min_length=1, max_length=255)

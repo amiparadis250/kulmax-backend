@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from app.features.notifications.models import Channel, DeliveryStatus, NotificationKind
 
@@ -74,6 +74,24 @@ class WhatsAppTestSend(BaseModel):
 
     phone: Annotated[str, Field(min_length=9, max_length=30)] | None = None
     text: Annotated[str, Field(min_length=1, max_length=1000)] | None = None
+
+
+class EmailStatusRead(BaseModel):
+    """How email is sent (Settings → Notifications). The password is never returned."""
+
+    backend: Literal["smtp", "fake"]
+    from_address: str | None
+    from_name: str
+    smtp_host: str | None
+
+
+class EmailTestSend(BaseModel):
+    """Optional body of `POST /notifications/email/test`: without `to`, it goes to your own
+    email address."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    to: EmailStr | None = None
 
 
 class NotificationLogRead(BaseModel):

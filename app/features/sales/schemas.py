@@ -23,6 +23,11 @@ Place = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, ma
 Amount = Annotated[float, Field(gt=0, le=1_000_000_000)]
 Reference = Annotated[str | None, Field(max_length=100), AfterValidator(_strip_or_none)]
 Note = Annotated[str | None, Field(max_length=2000), AfterValidator(_strip_or_none)]
+ClientName = Annotated[str | None, Field(max_length=255), AfterValidator(_strip_or_none)]
+ClientPhone = Annotated[str | None, Field(max_length=30), AfterValidator(_strip_or_none)]
+# A rough trip distance typed by staff, not a measured one (one decimal).
+EstimatedDistance = Annotated[float, Field(gt=0, le=5000)]
+CategoryName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
 
 
 class _In(BaseModel):
@@ -39,6 +44,12 @@ class SaleCreate(_In):
     payment_method: PaymentMethod
     payment_reference: Reference = None
     note: Note = None
+    category_id: uuid.UUID
+    # One-off sale: a client account, or a typed name (+ phone). A payment takes the order's.
+    client_id: uuid.UUID | None = None
+    client_name: ClientName = None
+    client_phone: ClientPhone = None
+    estimated_distance_km: EstimatedDistance | None = None
 
 
 class SaleUpdate(_In):
@@ -53,6 +64,11 @@ class SaleUpdate(_In):
     payment_method: PaymentMethod | None = None
     payment_reference: Reference = None
     note: Note = None
+    category_id: uuid.UUID | None = None
+    client_id: uuid.UUID | None = None
+    client_name: ClientName = None
+    client_phone: ClientPhone = None
+    estimated_distance_km: EstimatedDistance | None = None
 
 
 class SaleRead(BaseModel):
@@ -69,6 +85,12 @@ class SaleRead(BaseModel):
     payment_method: PaymentMethod
     payment_reference: str | None
     note: str | None
+    client_id: uuid.UUID | None
+    client_name: str | None
+    client_phone: str | None
+    category_id: uuid.UUID | None
+    category_name: str | None
+    estimated_distance_km: float | None
     recorded_by: uuid.UUID
     recorded_by_name: str
     edited_at: datetime | None
@@ -94,3 +116,23 @@ class PaymentClientOut(BaseModel):
     amount: float
     payment_method: PaymentMethod
     payment_reference: str | None
+
+
+class SaleCategoryRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    is_active: bool
+    sales_count: int
+
+
+class SaleCategoryCreate(_In):
+    name: CategoryName
+
+
+class SaleCategoryUpdate(_In):
+    """Only the fields sent change. Deactivate instead of deleting."""
+
+    name: CategoryName | None = None
+    is_active: bool | None = None

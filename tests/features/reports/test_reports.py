@@ -17,6 +17,13 @@ TODAY = business_today()
 YESTERDAY = TODAY - timedelta(days=1)
 ALL = ["orders", "sales", "incidents", "offline-periods"]
 
+CATEGORY: dict[str, str] = {}
+
+
+@pytest.fixture(autouse=True)
+def _categories(sale_categories: dict[str, str]) -> None:
+    CATEGORY.update(sale_categories)
+
 
 def _range(first: Any = TODAY, last: Any = TODAY) -> dict[str, str]:
     return {"from": str(first), "to": str(last)}
@@ -30,6 +37,7 @@ async def _sale(http: AsyncClient, user: User, truck: str, **overrides: Any) -> 
         "destination": "Kigali",
         "amount": 100000,
         "payment_method": "mobile_money",
+        "category_id": CATEGORY["Fresh"],
         **overrides,
     }
     r = await http.post("/api/v1/ops/sales", json=body, headers=auth_headers(user))

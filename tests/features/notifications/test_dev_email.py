@@ -1,5 +1,5 @@
-import uuid
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 
@@ -27,9 +27,9 @@ def printer() -> Iterator[None]:
 
 
 async def test_prints_verify_and_reset_links(
-    printer: None, capsys: pytest.CaptureFixture[str]
+    printer: None, capsys: pytest.CaptureFixture[str], make_client: Any
 ) -> None:
-    client_id = uuid.uuid4()
+    client_id = (await make_client()).id
     await events.publish(
         VERIFICATION_REQUESTED,
         VerificationRequested(client_id, "a@b.rw", "Aline", "signup", token="tok-1"),
@@ -44,18 +44,22 @@ async def test_prints_verify_and_reset_links(
     assert "http://portal.test/reset-password?token=tok-2" in out
 
 
-async def test_not_registered_outside_development(capsys: pytest.CaptureFixture[str]) -> None:
+async def test_not_registered_outside_development(
+    capsys: pytest.CaptureFixture[str], make_client: Any
+) -> None:
     # Tests run with APP_ENV=test: creating the app must not register the printer.
     create_app(get_settings().model_copy(update={"app_env": "test"}))
     await events.publish(
         VERIFICATION_REQUESTED,
-        VerificationRequested(uuid.uuid4(), "a@b.rw", "Aline", "signup", token="secret"),
+        VerificationRequested(
+            (await make_client()).id, "a@b.rw", "Aline", "signup", token="secret"
+        ),
     )
     assert "secret" not in capsys.readouterr().out
 
 
 async def test_print_client_emails_turns_it_on_outside_development(
-    capsys: pytest.CaptureFixture[str],
+    capsys: pytest.CaptureFixture[str], make_client: Any
 ) -> None:
     settings = get_settings().model_copy(
         update={
@@ -70,7 +74,9 @@ async def test_print_client_emails_turns_it_on_outside_development(
     try:
         await events.publish(
             VERIFICATION_REQUESTED,
-            VerificationRequested(uuid.uuid4(), "a@b.rw", "Aline", "signup", token="tok-p"),
+            VerificationRequested(
+                (await make_client()).id, "a@b.rw", "Aline", "signup", token="tok-p"
+            ),
         )
         assert "verify-email?token=tok-p" in capsys.readouterr().out
     finally:

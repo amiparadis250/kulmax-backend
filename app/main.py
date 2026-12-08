@@ -4,6 +4,7 @@ Two audiences (ADR 0006): staff routers are mounted under `/api/v1/ops`, client 
 `/api/v1/client`, device ingest under `/api/v1/ingest`.
 """
 
+import logging
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, FastAPI
@@ -97,6 +98,10 @@ def _check_settings(settings: Settings) -> None:
         problems.append("JWT_SECRET must be set to a random value of 32+ chars")
     if not settings.cors_origins or not all(map(_is_secure_origin, settings.cors_origins)):
         problems.append("CORS_ORIGINS must list the https:// addresses of the apps")
+    if settings.email_backend == "smtp" and not (
+        settings.smtp_host and settings.smtp_username and settings.smtp_password
+    ):
+        problems.append("EMAIL_BACKEND=smtp needs SMTP_HOST, SMTP_USERNAME and SMTP_PASSWORD")
     if problems:
         raise RuntimeError("Invalid production settings: " + "; ".join(problems))
 
@@ -105,9 +110,22 @@ def _docs_enabled(settings: Settings) -> bool:
     return settings.app_env != "production" or settings.expose_docs
 
 
+def _log_to_console() -> None:
+    """Show the app's own INFO logs (e.g. "Email sent: ...") next to uvicorn's. Message text
+    and tokens are never logged, only subjects, addresses and errors."""
+    app_logger = logging.getLogger("app")
+    if app_logger.handlers:
+        return
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter("%(levelname)s:     [%(name)s] %(message)s"))
+    app_logger.addHandler(handler)
+    app_logger.setLevel(logging.INFO)
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     _check_settings(settings)
+    _log_to_console()
 
     docs = _docs_enabled(settings)
     app = FastAPI(

@@ -62,7 +62,9 @@ async def test_signup_individual_creates_unverified_client_and_sends_verificatio
     event = published.last(VERIFICATION_REQUESTED)
     assert event.email == "jean@example.rw"
     assert event.reason == "signup"
-    assert event.token
+    assert event.code is not None
+    assert len(event.code) == 6
+    assert event.token is None
 
 
 async def test_signup_business_requires_company_name(
@@ -172,44 +174,78 @@ async def test_signup_is_rate_limited_per_ip(client: AsyncClient) -> None:
 # --- verification ------------------------------------------------------------------------
 
 
-async def test_verify_email_with_valid_token(client: AsyncClient, published: EventLog) -> None:
+async def _signup_and_login(client: AsyncClient, published: EventLog) -> tuple[dict[str, str], str]:
+    """Sign up, then sign in as the new (unverified) client. Returns headers and the code."""
     await client.post(f"{BASE}/signup", json=_signup_body())
-    token = published.last(VERIFICATION_REQUESTED).token
+    code = published.last(VERIFICATION_REQUESTED).code
+    tokens = await login_client(client, "jean@example.rw", "a-strong-password")
+    return {"Authorization": f"Bearer {tokens['access_token']}"}, code
 
-    response = await client.post(f"{BASE}/verify-email", json={"token": token})
+
+async def test_verify_email_with_the_code(client: AsyncClient, published: EventLog) -> None:
+    headers, code = await _signup_and_login(client, published)
+
+    response = await client.post(f"{BASE}/verify-email-code", json={"code": code}, headers=headers)
 
     assert response.status_code == 200
     assert response.json()["email_verified"] is True
+    again = await client.post(f"{BASE}/verify-email-code", json={"code": code}, headers=headers)
+    assert again.status_code == 409
+    assert again.json()["error"]["code"] == "already_verified"
 
-    reused = await client.post(f"{BASE}/verify-email", json={"token": token})
-    assert reused.status_code == 400
-    assert reused.json()["error"]["code"] == "invalid_token"
+
+async def test_wrong_code_is_refused_then_limited(client: AsyncClient, published: EventLog) -> None:
+    headers, code = await _signup_and_login(client, published)
+    wrong = "000000" if code != "000000" else "111111"
+
+    for _ in range(5):
+        response = await client.post(
+            f"{BASE}/verify-email-code", json={"code": wrong}, headers=headers
+        )
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "invalid_code"
+
+    limited = await client.post(f"{BASE}/verify-email-code", json={"code": code}, headers=headers)
+    assert limited.status_code == 429
 
 
-async def test_verify_email_rejects_unknown_and_expired_tokens(
+@pytest.mark.parametrize("bad", ["12345", "1234567", "abcdef", ""])
+async def test_code_must_be_six_digits(client: AsyncClient, published: EventLog, bad: str) -> None:
+    headers, _ = await _signup_and_login(client, published)
+    response = await client.post(f"{BASE}/verify-email-code", json={"code": bad}, headers=headers)
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+
+
+async def test_expired_code_is_refused(
     client: AsyncClient, session: AsyncSession, published: EventLog
 ) -> None:
-    unknown = await client.post(f"{BASE}/verify-email", json={"token": "nope"})
-    assert unknown.status_code == 400
-
-    await client.post(f"{BASE}/signup", json=_signup_body())
-    token = published.last(VERIFICATION_REQUESTED).token
-    stored = (
-        await session.execute(
-            select(ClientActionToken).where(
-                ClientActionToken.token_hash == hash_opaque_token(token)
-            )
-        )
-    ).scalar_one()
+    headers, code = await _signup_and_login(client, published)
+    stored = (await session.execute(select(ClientActionToken))).scalar_one()
     stored.expires_at = utcnow() - timedelta(seconds=1)
     await session.commit()
 
-    expired = await client.post(f"{BASE}/verify-email", json={"token": token})
-    assert expired.status_code == 400
-    assert expired.json()["error"]["code"] == "invalid_token"
+    response = await client.post(f"{BASE}/verify-email-code", json={"code": code}, headers=headers)
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "code_expired"
 
 
-async def test_resend_verification_replaces_the_old_link(
+async def test_code_is_not_stored_in_clear(
+    client: AsyncClient, session: AsyncSession, published: EventLog
+) -> None:
+    _, code = await _signup_and_login(client, published)
+    stored = (await session.execute(select(ClientActionToken))).scalar_one()
+    assert code not in stored.token_hash
+    assert stored.token_hash != hash_opaque_token(code)
+
+
+async def test_code_needs_a_signed_in_client(client: AsyncClient) -> None:
+    response = await client.post(f"{BASE}/verify-email-code", json={"code": "123456"})
+    assert response.status_code == 401
+
+
+async def test_resend_verification_replaces_the_old_code(
     client: AsyncClient, make_client: MakeClient, published: EventLog
 ) -> None:
     unverified = await make_client(verified=False)
@@ -218,10 +254,15 @@ async def test_resend_verification_replaces_the_old_link(
     first = await client.post(f"{BASE}/resend-verification", headers=headers)
     second = await client.post(f"{BASE}/resend-verification", headers=headers)
     assert first.status_code == second.status_code == 202
-    old_token, new_token = [e.token for e in published.of(VERIFICATION_REQUESTED)]
+    old_code, new_code = [e.code for e in published.of(VERIFICATION_REQUESTED)]
 
-    assert (await client.post(f"{BASE}/verify-email", json={"token": old_token})).status_code == 400
-    assert (await client.post(f"{BASE}/verify-email", json={"token": new_token})).status_code == 200
+    if old_code != new_code:  # 1 in a million they are the same
+        old = await client.post(
+            f"{BASE}/verify-email-code", json={"code": old_code}, headers=headers
+        )
+        assert old.status_code == 422
+    new = await client.post(f"{BASE}/verify-email-code", json={"code": new_code}, headers=headers)
+    assert new.status_code == 200
 
 
 async def test_resend_verification_when_already_verified(
@@ -252,6 +293,27 @@ async def test_login_works_before_verification(
     assert me.json()["email_verified"] is False
     await session.refresh(unverified)
     assert unverified.last_login_at is not None
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("get", "/api/v1/client/orders"),
+        ("post", "/api/v1/client/orders"),
+        ("patch", "/api/v1/client/me"),
+    ],
+)
+async def test_unverified_client_only_reaches_profile_and_verification(
+    client: AsyncClient, make_client: MakeClient, method: str, path: str
+) -> None:
+    unverified = await make_client(verified=False)
+    headers = client_headers(unverified)
+
+    response = await client.request(method, path, json={}, headers=headers)
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "email_not_verified"
+    assert (await client.get("/api/v1/client/me", headers=headers)).status_code == 200
 
 
 @pytest.mark.parametrize("case", ["wrong_password", "unknown_email"])

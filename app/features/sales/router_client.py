@@ -5,7 +5,7 @@ import uuid
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import CurrentClient, get_current_client
+from app.core.auth import CurrentClient, get_verified_client
 from app.core.db import get_session
 from app.core.errors import ERROR_RESPONSES
 from app.core.pagination import Page, PageParams, page_params
@@ -20,7 +20,7 @@ router = APIRouter(tags=["client-orders"], responses=ERROR_RESPONSES)
 async def order_payments(
     order_id: uuid.UUID,
     params: PageParams = Depends(page_params),
-    client: CurrentClient = Depends(get_current_client),
+    client: CurrentClient = Depends(get_verified_client),
     session: AsyncSession = Depends(get_session),
 ) -> Page[PaymentClientOut]:
     # Ownership first: another client's order is a 404 (ADR 0006).

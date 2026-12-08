@@ -1,11 +1,15 @@
-"""Command line for the users feature.
+r"""Command line for the users feature.
 
     uv run python tasks.py seed-admin --email admin@kulmax.rw --full-name "Admin"
+    uv run python tasks.py seed-user --email dispatch@kulmax.rw --full-name "Jean" \
+        --role staff --phone 0788123456
     uv run python tasks.py seed-demo            # development only
 
 seed-admin: the password comes from --password, else SEED_ADMIN_PASSWORD (env or .env), else a
-prompt. seed-demo: one staff user per role and two verified clients, all with
-SEED_DEMO_PASSWORD (auth.md "Commands"); refused when APP_ENV=production.
+prompt. seed-user: any role (admin, staff = dispatcher, accountant); the password comes from
+--password or a prompt. Both are safe to run again (an existing email is left unchanged).
+seed-demo: one staff user per role and two verified clients, all with SEED_DEMO_PASSWORD
+(auth.md "Commands"); refused when APP_ENV=production.
 """
 
 import argparse
@@ -74,6 +78,31 @@ async def _seed_admin(email: str, full_name: str, password: str) -> int:
     return 0
 
 
+async def _seed_user(
+    email: str, full_name: str, role: Role, password: str, phone: str | None
+) -> int:
+    try:
+        async with get_session_factory()() as session:
+            user, created = await service.seed_user(
+                session,
+                email=email,
+                full_name=full_name,
+                role=role,
+                password=password,
+                phone=phone,
+            )
+    except ValidationError as exc:
+        print(f"Invalid input: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        await get_engine().dispose()
+    if created:
+        print(f"Created {role.value} {user.email} ({user.id})")
+    else:
+        print(f"User {user.email} already exists (role: {user.role}); nothing changed")
+    return 0
+
+
 async def _seed_demo(password: str) -> int:
     try:
         async with get_session_factory()() as session:
@@ -101,6 +130,12 @@ def main(argv: list[str] | None = None) -> int:
     seed.add_argument("--email", required=True)
     seed.add_argument("--full-name", required=True)
     seed.add_argument("--password", help="Prefer SEED_ADMIN_PASSWORD or the prompt")
+    one = sub.add_parser("seed-user", help="Create a staff account of any role (idempotent)")
+    one.add_argument("--email", required=True)
+    one.add_argument("--full-name", required=True)
+    one.add_argument("--role", required=True, choices=[r.value for r in Role])
+    one.add_argument("--phone", help="Needed for WhatsApp alerts (admins and dispatchers)")
+    one.add_argument("--password", help="Else asked for (not shown on screen)")
     sub.add_parser("seed-demo", help="Development only: demo staff per role + demo clients")
     args = parser.parse_args(argv)
     settings = get_settings()
@@ -113,6 +148,12 @@ def main(argv: list[str] | None = None) -> int:
             print("Set SEED_DEMO_PASSWORD (8+ characters) in .env first.", file=sys.stderr)
             return 1
         return asyncio.run(_seed_demo(settings.seed_demo_password))
+
+    if args.command == "seed-user":
+        password = args.password or getpass.getpass(f"Password for {args.email} (min 8 chars): ")
+        return asyncio.run(
+            _seed_user(args.email, args.full_name, Role(args.role), password, args.phone)
+        )
 
     password = args.password or settings.seed_admin_password
     if not password:

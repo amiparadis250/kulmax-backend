@@ -6,7 +6,7 @@ import uuid
 from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import CurrentClient, get_current_client
+from app.core.auth import CurrentClient, get_verified_client
 from app.core.db import get_session
 from app.core.errors import ERROR_RESPONSES, RATE_LIMITED_RESPONSES
 from app.core.pagination import Page, PageParams, page_params
@@ -23,7 +23,7 @@ router = APIRouter(
 async def list_messages(
     order_id: uuid.UUID,
     params: PageParams = Depends(page_params),
-    client: CurrentClient = Depends(get_current_client),
+    client: CurrentClient = Depends(get_verified_client),
     session: AsyncSession = Depends(get_session),
 ) -> Page[MessageClientOut]:
     order = await orders_service.get_client_order(session, client.id, order_id)
@@ -45,7 +45,7 @@ async def list_messages(
 async def post_message(
     order_id: uuid.UUID,
     data: MessageIn,
-    client: CurrentClient = Depends(get_current_client),
+    client: CurrentClient = Depends(get_verified_client),
     session: AsyncSession = Depends(get_session),
 ) -> MessageClientOut:
     order, message = await service.post_as_client(session, client, order_id, data.body)
@@ -55,7 +55,7 @@ async def post_message(
 @router.post("/read", status_code=status.HTTP_204_NO_CONTENT)
 async def mark_read(
     order_id: uuid.UUID,
-    client: CurrentClient = Depends(get_current_client),
+    client: CurrentClient = Depends(get_verified_client),
     session: AsyncSession = Depends(get_session),
 ) -> Response:
     order = await orders_service.get_client_order(session, client.id, order_id)

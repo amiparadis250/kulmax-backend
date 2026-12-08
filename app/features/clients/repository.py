@@ -22,6 +22,11 @@ async def get_by_id(session: AsyncSession, client_id: uuid.UUID) -> Client | Non
     return await session.get(Client, client_id)
 
 
+async def get_by_ids(session: AsyncSession, ids: set[uuid.UUID]) -> Sequence[Client]:
+    result = await session.execute(select(Client).where(Client.id.in_(ids)))
+    return result.scalars().all()
+
+
 async def get_by_email(session: AsyncSession, email: str) -> Client | None:
     result = await session.execute(select(Client).where(Client.email == email))
     return result.scalar_one_or_none()
@@ -106,6 +111,26 @@ async def get_action_token_for_update(
     result = await session.execute(
         select(ClientActionToken)
         .where(ClientActionToken.token_hash == token_hash, ClientActionToken.purpose == purpose)
+        .with_for_update()
+    )
+    return result.scalar_one_or_none()
+
+
+async def active_verify_code(
+    session: AsyncSession, client_id: uuid.UUID, now: datetime
+) -> ClientActionToken | None:
+    """The client's current signup verification code (the newest unused, unexpired one)."""
+    result = await session.execute(
+        select(ClientActionToken)
+        .where(
+            ClientActionToken.client_id == client_id,
+            ClientActionToken.purpose == ActionPurpose.VERIFY_EMAIL,
+            ClientActionToken.new_email.is_(None),
+            ClientActionToken.used_at.is_(None),
+            ClientActionToken.expires_at > now,
+        )
+        .order_by(ClientActionToken.created_at.desc())
+        .limit(1)
         .with_for_update()
     )
     return result.scalar_one_or_none()

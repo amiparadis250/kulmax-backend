@@ -15,6 +15,8 @@ from app.features.notifications import service
 from app.features.notifications.models import Channel, DeliveryStatus
 from app.features.notifications.schemas import (
     DashboardNotificationRead,
+    EmailStatusRead,
+    EmailTestSend,
     NotificationLogRead,
     NotificationSettingsRead,
     NotificationSettingsUpdate,
@@ -124,6 +126,30 @@ async def send_whatsapp_test(
     minutes. Logged in `/log` like every message."""
     message = await service.send_whatsapp_test(session, user.id, data or WhatsAppTestSend())
     return NotificationLogRead.model_validate(message)
+
+
+@router.get("/email/status", response_model=EmailStatusRead, dependencies=ADMIN)
+async def email_status() -> EmailStatusRead:
+    """Which mailbox emails are sent from (never the password)."""
+    return service.email_status()
+
+
+@router.post(
+    "/email/test",
+    response_model=NotificationLogRead,
+    status_code=201,
+    responses=RATE_LIMITED_RESPONSES,
+)
+async def send_email_test(
+    data: EmailTestSend | None = None,
+    user: CurrentUser = Depends(require_roles(*ADMINS)),
+    session: AsyncSession = Depends(get_session),
+) -> NotificationLogRead:
+    """Send one test email now (to your own address unless `to` is given) and return it with its
+    status: `sent` = the mail server accepted it, `failed` = see `error`. At most 5 per 10
+    minutes. Logged in `/log`."""
+    entry = await service.send_email_test(session, user.id, data or EmailTestSend())
+    return NotificationLogRead.model_validate(entry)
 
 
 @router.get("/log", response_model=Page[NotificationLogRead], dependencies=ADMIN)

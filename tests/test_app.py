@@ -64,12 +64,19 @@ def _production(**overrides: object) -> Settings:
         "database_url": "postgresql+asyncpg://kulmax:secret@db:5432/kulmax",
         "jwt_secret": "x" * 40,
         "cors_origins": ["https://kulmax.tech", "https://app.kulmax.tech"],
+        "email_backend": "smtp",
+        "smtp_username": "noreply@kulmax.tech",
+        "smtp_password": "mailbox-password",
     }
     return get_settings().model_copy(update={**valid, **overrides})
 
 
 def test_production_starts_with_valid_settings() -> None:
     create_app(_production())
+
+
+def test_production_can_run_without_email() -> None:
+    create_app(_production(email_backend="fake"))
 
 
 def test_production_allows_plain_http_on_localhost_only() -> None:
@@ -85,6 +92,7 @@ def test_production_allows_plain_http_on_localhost_only() -> None:
         ({"cors_origins": ["http://kulmax.tech"]}, "CORS_ORIGINS"),
         ({"cors_origins": []}, "CORS_ORIGINS"),
         ({"cors_origins": ["http://localhost.evil.com"]}, "CORS_ORIGINS"),
+        ({"smtp_password": ""}, "SMTP_PASSWORD"),
     ],
 )
 def test_production_refuses_unsafe_settings(overrides: dict[str, object], message: str) -> None:

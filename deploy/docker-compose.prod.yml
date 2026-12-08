@@ -21,10 +21,18 @@ x-backend: &backend
     JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
     CORS_ORIGINS: ${CORS_ORIGINS:?set CORS_ORIGINS in .env}
     CLIENT_PORTAL_URL: ${CLIENT_PORTAL_URL:?set CLIENT_PORTAL_URL in .env}
-    PRINT_CLIENT_EMAILS: ${PRINT_CLIENT_EMAILS:-true}
+    PRINT_CLIENT_EMAILS: ${PRINT_CLIENT_EMAILS:-false}
     EXPOSE_DOCS: ${EXPOSE_DOCS:-false}
-    EMAIL_API_KEY: ${EMAIL_API_KEY:-}
+    # Email through the Titan mailbox (smtp = send, fake = nothing sent).
+    EMAIL_BACKEND: ${EMAIL_BACKEND:-smtp}
+    SMTP_HOST: ${SMTP_HOST:-smtp.titan.email}
+    SMTP_PORT: ${SMTP_PORT:-465}
+    SMTP_SECURITY: ${SMTP_SECURITY:-ssl}
+    SMTP_USERNAME: ${SMTP_USERNAME:-}
+    SMTP_PASSWORD: ${SMTP_PASSWORD:-}
     EMAIL_FROM: ${EMAIL_FROM:-}
+    EMAIL_FROM_NAME: ${EMAIL_FROM_NAME:-Kulmax}
+    EMAIL_LOGO_URL: ${EMAIL_LOGO_URL:-}   # empty = STAFF_APP_URL/kulmax-logo.png
     SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
     BUSINESS_TIMEZONE: Africa/Kigali
     STAFF_APP_URL: ${STAFF_APP_URL:-https://app.kulmaxapp.tech}

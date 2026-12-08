@@ -16,6 +16,13 @@ async def send_whatsapp_queue() -> None:
         await service.send_next_whatsapp(session)
 
 
+async def send_email_queue() -> None:
+    async with get_session_factory()() as session:
+        sent = await service.send_email_queue(session)
+    if sent:
+        logger.info("Sent %s email(s)", sent)
+
+
 async def send_reminders() -> None:
     async with get_session_factory()() as session:
         rounds = await service.send_reminders(session)
@@ -34,6 +41,9 @@ def register(scheduler: AsyncIOScheduler) -> None:
     common = {"replace_existing": True, "max_instances": 1, "coalesce": True}
     scheduler.add_job(
         send_whatsapp_queue, "interval", seconds=5, id="notifications.send_whatsapp", **common
+    )
+    scheduler.add_job(
+        send_email_queue, "interval", seconds=15, id="notifications.send_email", **common
     )
     scheduler.add_job(
         send_reminders, "interval", seconds=60, id="notifications.send_reminders", **common

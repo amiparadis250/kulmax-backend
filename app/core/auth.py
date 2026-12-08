@@ -110,3 +110,13 @@ async def get_current_client(
         full_name=client.full_name,
         email_verified=client.email_verified_at is not None,
     )
+
+
+async def get_verified_client(client: CurrentClient = Depends(get_current_client)) -> CurrentClient:
+    """Client routes past the "confirm your email" step (clients.md rule 3): orders, payments,
+    messages, profile changes. 403 `email_not_verified` until the emailed code is entered."""
+    if not client.email_verified:
+        raise PermissionDeniedError(
+            "Please confirm your email address first", code="email_not_verified"
+        )
+    return client

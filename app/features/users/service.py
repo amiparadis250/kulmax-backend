@@ -36,6 +36,10 @@ async def get_active_user(session: AsyncSession, user_id: uuid.UUID) -> User | N
     return user if user is not None and user.is_active else None
 
 
+async def find_by_email(session: AsyncSession, email: str) -> User | None:
+    return await repository.get_by_email(session, _normalize_email(email))
+
+
 async def names_by_ids(session: AsyncSession, user_ids: set[uuid.UUID]) -> dict[uuid.UUID, str]:
     """Full names for showing "done by" columns in other features (missing ids are left out)."""
     if not user_ids:
@@ -159,11 +163,27 @@ async def seed_admin(
     session: AsyncSession, *, email: str, full_name: str, password: str
 ) -> tuple[User, bool]:
     """Create the first admin. Idempotent: if the email exists, returns (user, False) unchanged."""
+    return await seed_user(
+        session, email=email, full_name=full_name, role=Role.ADMIN, password=password
+    )
+
+
+async def seed_user(
+    session: AsyncSession,
+    *,
+    email: str,
+    full_name: str,
+    role: Role,
+    password: str,
+    phone: str | None = None,
+) -> tuple[User, bool]:
+    """Create a staff account from the command line (`tasks.py seed-user`). Idempotent: if the
+    email exists, returns (user, False) and changes nothing."""
     existing = await repository.get_by_email(session, _normalize_email(email))
     if existing is not None:
         return existing, False
     user = await create_user(
         session,
-        UserCreate(email=email, full_name=full_name, role=Role.ADMIN, password=password),
+        UserCreate(email=email, full_name=full_name, phone=phone, role=role, password=password),
     )
     return user, True

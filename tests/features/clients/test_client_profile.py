@@ -126,7 +126,7 @@ async def test_business_cannot_clear_company_name(
 
 
 async def test_profile_rejects_unknown_fields(client: AsyncClient, make_client: MakeClient) -> None:
-    me = await make_client(verified=False)
+    me = await make_client()
     response = await client.patch(
         ME, json={"email_verified_at": "2026-01-01T00:00:00Z"}, headers=client_headers(me)
     )

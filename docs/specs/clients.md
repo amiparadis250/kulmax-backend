@@ -57,7 +57,8 @@ created_at}, index (key, created_at). Rows older than 1 day are deleted by a wor
 | method | path | auth | request | response | errors |
 |---|---|---|---|---|---|
 | POST | `/auth/signup` | public, rate-limited | {type, full_name, company_name?, phone, email, password (8–128), address?, business_category?, tin_number?, transport_needed?} | 202 `{message}` (same text whether or not the email exists) | 422, 429 |
-| POST | `/auth/verify-email` | public | {token} | 200 `ClientMeOut` | 400 `invalid_token` |
+| POST | `/auth/verify-email` | public | {token} | 200 `ClientMeOut` (email-change link) | 400 `invalid_token` |
+| POST | `/auth/verify-email-code` | client (unverified ok), rate-limited | {code: 6 digits} | 200 `ClientMeOut` | 409 `already_verified`, 422 `invalid_code` / `code_expired`, 429 |
 | POST | `/auth/resend-verification` | client, rate-limited | | 202 `{message}` | 409 `already_verified`, 429 |
 | POST | `/auth/login` | public, rate-limited | {email, password} | `ClientTokenOut` {access_token, refresh_token, token_type, expires_in} | 401 `invalid_credentials`, 403 `account_deactivated`, 429 |
 | POST | `/auth/refresh` | refresh token | {refresh_token} | `ClientTokenOut` (rotated) | 401 `invalid_token` |
@@ -90,9 +91,16 @@ Clients cannot reach any `/ops` route (client token → 401).
    switching to `individual` clears all three. `transport_needed` is optional for both types
    (the portal form asks for it). Both types have exactly the same rights. *(Phase 1, owner
    decision 2026-12-02: the portal's signup fields were added to the backend.)*
-3. Signup creates an unverified, active client and sends a verification email. Unverified
-   clients can log in and edit their profile but **cannot create orders**
-   (403 `email_not_verified`).
+3. Signup creates an unverified, active client and emails a **6-digit code** *(owner
+   2026-12-08; was a link)*. The client signs in and types it on the portal
+   (`POST /auth/verify-email-code`); the portal shows only that screen until then. Unverified
+   clients can log in, read `/me`, verify, resend, change their email and log out; **every other
+   client route** (orders, payments, messages, profile edits) → 403 `email_not_verified`
+   (`get_verified_client` in `core/auth.py`).
+   - The code: random, valid 15 min, stored as an HMAC (keyed with `JWT_SECRET`, bound to its
+     row id), never in clear. Wrong → 422 `invalid_code`; none active → 422 `code_expired`;
+     5 tries per 15 min per client → 429. Resend replaces the old code (3/hour).
+   - Email change still uses a link to the new address (`/auth/verify-email`, rule 5).
 4. Verification and reset tokens: 32 random bytes, URL-safe, stored as SHA-256, single use,
    expire (verify 48 h, reset 1 h). Issuing a new token of the same purpose invalidates older
    unused ones. Using one marks it used.

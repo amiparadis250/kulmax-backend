@@ -1,12 +1,24 @@
 """Event handlers of `notifications` (registered on import, see the package `__init__`).
 
-Staff dashboard feed entries for what clients do on the portal, client emails (queued), and staff
-WhatsApp alerts for incidents (Phase 6a).
+Staff dashboard feed entries for what clients do on the portal, client emails (account emails go
+out at once; order emails through the worker's queue), and staff WhatsApp alerts for incidents
+(Phase 6a).
 """
 
+import uuid
+
 from app.core import events
+from app.core.config import get_settings
 from app.core.db import handler_session
 from app.features.clients import service as clients_service
+from app.features.clients.events import (
+    PASSWORD_RESET_REQUESTED,
+    SIGNUP_EXISTING_EMAIL,
+    VERIFICATION_REQUESTED,
+    PasswordResetRequested,
+    SignupExistingEmail,
+    VerificationRequested,
+)
 from app.features.incidents.events import (
     INCIDENT_RECOVERED,
     INCIDENTS_OPENED,
@@ -24,6 +36,104 @@ from app.features.orders.events import (
     OrderStatusChanged,
 )
 from app.features.sales.events import SALE_RECORDED, SaleRecorded
+
+SIGN_OFF = "\n\nKulmax"
+
+
+async def _email_now(
+    *,
+    kind: NotificationKind,
+    template: str,
+    address: str,
+    subject: str,
+    message: str,
+    client_id: uuid.UUID,
+) -> None:
+    """Sensitive emails someone is waiting for (links): logged, sent at once, and retried by the
+    worker if the mail server fails."""
+    async with handler_session() as session:
+        entry = await service.queue_email(
+            session,
+            kind=kind,
+            template=template,
+            address=address,
+            subject=subject,
+            message=message,
+            sensitive=True,
+            recipient_client_id=client_id,
+        )
+        await service.send_email(session, entry)
+
+
+def _portal(path: str) -> str:
+    return f"{get_settings().client_portal_url.rstrip('/')}{path}"
+
+
+@events.subscribe(VERIFICATION_REQUESTED)
+async def on_verification(event: VerificationRequested) -> None:
+    if event.code is not None:
+        subject = f"{event.code} is your Kulmax confirmation code"
+        message = (
+            f"Dear {event.full_name},\n\n"
+            f"Use this code to confirm your email ({event.code}).\n\n"
+            "It works for 15 minutes."
+            f"{SIGN_OFF}"
+        )
+    else:
+        link = _portal(f"/verify-email?token={event.token}")
+        subject = "Confirm your new email for Kulmax"
+        message = (
+            f"Dear {event.full_name},\n\n"
+            "Please confirm your new email address with this link (it works for 48 hours):\n\n"
+            f"{link}\n\n"
+            "If you did not ask for this, you can ignore this email."
+            f"{SIGN_OFF}"
+        )
+    await _email_now(
+        kind=NotificationKind.CLIENT_ACCOUNT,
+        template="verify_email",
+        address=event.email,
+        subject=subject,
+        message=message,
+        client_id=event.client_id,
+    )
+
+
+@events.subscribe(PASSWORD_RESET_REQUESTED)
+async def on_password_reset(event: PasswordResetRequested) -> None:
+    link = _portal(f"/reset-password?token={event.token}")
+    await _email_now(
+        kind=NotificationKind.CLIENT_ACCOUNT,
+        template="password_reset",
+        address=event.email,
+        subject="Reset your Kulmax password",
+        message=(
+            f"Dear {event.full_name},\n\n"
+            "To choose a new password, use this link (it works for 1 hour):\n\n"
+            f"{link}\n\n"
+            "If you did not ask for this, ignore this email: your password stays the same."
+            f"{SIGN_OFF}"
+        ),
+        client_id=event.client_id,
+    )
+
+
+@events.subscribe(SIGNUP_EXISTING_EMAIL)
+async def on_signup_existing(event: SignupExistingEmail) -> None:
+    await _email_now(
+        kind=NotificationKind.CLIENT_ACCOUNT,
+        template="account_exists",
+        address=event.email,
+        subject="You already have a Kulmax account",
+        message=(
+            f"Dear {event.full_name},\n\n"
+            "Someone tried to sign up with this email, but you already have an account. "
+            "Sign in, or reset your password there if you forgot it.\n\n"
+            f"{_portal('/login')}"
+            f"{SIGN_OFF}"
+        ),
+        client_id=event.client_id,
+    )
 
 
 def _who(company: str | None, contact: str) -> str:
@@ -96,10 +206,10 @@ async def on_sale_recorded(event: SaleRecorded) -> None:
         )
         subject = f"Payment received for {order.reference}"
         message = (
-            f"Hello {client.contact_name},\n\n"
+            f"Dear {client.contact_name},\n\n"
             f"We received {_rwf(event.amount)} on {event.sale_date:%d %b %Y} "
             f"for {order.reference}. "
-            f"{left}\n\nThank you, Kulmax"
+            f"{left}{SIGN_OFF}"
         )
         await service.queue_client_email(
             session,

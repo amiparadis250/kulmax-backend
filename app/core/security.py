@@ -5,6 +5,7 @@ expected audience, so a token for one audience never works on the other's routes
 """
 
 import hashlib
+import hmac
 import secrets
 import uuid
 from dataclasses import dataclass
@@ -109,3 +110,21 @@ def generate_opaque_token() -> tuple[str, str]:
 def hash_opaque_token(token: str) -> str:
     # High-entropy random tokens: a fast hash is safe and allows an indexed lookup.
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+# --- short one-time codes (client email verification, clients.md rule 3) ---------------------
+
+
+def new_otp_code(digits: int = 6) -> str:
+    return f"{secrets.randbelow(10**digits):0{digits}d}"
+
+
+def otp_hash(scope: str, code: str) -> str:
+    """Keyed hash of a short code, bound to `scope` (the stored row's id). A 6-digit code has too
+    few values for a plain hash: without JWT_SECRET the stored hash is useless."""
+    key = get_settings().jwt_secret.encode()
+    return hmac.new(key, f"{scope}:{code.strip()}".encode(), hashlib.sha256).hexdigest()
+
+
+def otp_matches(stored_hash: str, scope: str, code: str) -> bool:
+    return hmac.compare_digest(stored_hash, otp_hash(scope, code))

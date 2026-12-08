@@ -116,7 +116,7 @@ volume (`docker volume rm kulmax_pg_data`), `up -d db`, then the command above.
 cd /opt/kulmax
 alias dc='docker compose -f docker-compose.prod.yml'
 dc ps                         # status
-dc logs -f api                # API log (client verify / reset links while email is not built)
+dc logs -f api                # API log
 dc logs -f worker
 dc restart api
 ```
@@ -183,10 +183,71 @@ going out": Connect again in Settings → Notifications. The session lives in th
 volume: keep it (and include it in backups if you want to avoid re-scanning after a server
 rebuild).
 
+## 3c. Email
+Kulmax sends email to **clients** through one mailbox over SMTP (Titan mail from Hostinger):
+- **confirm your email** at signup (a client must confirm once before they can place orders),
+  **reset password**, and "you already have an account";
+- emails about their **orders** (payment received).
+Staff sign in with their password only (no codes by email).
+
+Set these in `.env` (Titan: Hostinger panel → Emails → your domain → the mailbox):
+```
+EMAIL_BACKEND=smtp
+SMTP_HOST=smtp.titan.email
+SMTP_PORT=465
+SMTP_SECURITY=ssl
+SMTP_USERNAME=noreply@kulmaxapp.tech   # the full mailbox address
+SMTP_PASSWORD=...                      # that mailbox's password
+PRINT_CLIENT_EMAILS=false
+```
+Then `dc up -d api worker`. Check it: staff app → Settings → Notifications → Email → **Send a
+test email**. A `failed` status shows the mail server's reason (e.g. wrong password).
+
+- Confirm and reset links are never kept: the notification log shows those emails as
+  `[redacted]`.
+- So that mail is not marked as spam, the domain's DNS needs Titan's **SPF**, **DKIM** and
+  **DMARC** records (Hostinger panel → Emails → DNS / Authentication). Hostinger usually adds
+  them when the mailbox is created; check they are there.
+- While email is not set up (`EMAIL_BACKEND=fake`), set `PRINT_CLIENT_EMAILS=true` to find
+  client confirm / reset links in `dc logs api` and send them by hand.
+
+## 3d. Real data: remove the sample data, import the sales sheet
+Both commands only **show** what they would do unless you add `--apply`. Take a backup first.
+
+One command does both steps (erase the sample data, then insert `seed_data/` sales with the
+newest 10 as delivered orders); the step-by-step commands follow below it.
+```bash
+dc exec api python tasks.py real-data --recorder-email ernest@kulmax.rw           # look
+dc exec api python tasks.py real-data --recorder-email ernest@kulmax.rw --apply   # do it
+```
+
+```bash
+cd /opt/kulmax && alias dc='docker compose -f docker-compose.prod.yml'
+./backup.sh                                            # 1. backup
+
+dc exec api python tasks.py remove-sample              # 2. look: what is sample, what stays
+dc exec api python tasks.py remove-sample --apply      #    delete the sample data
+
+# the 3 staff accounts (each asks for a password; safe to run again)
+dc exec api python tasks.py seed-admin --email admin@kulmaxapp.tech --full-name "Your Name"
+dc exec api python tasks.py seed-user --email ernest@kulmax.rw --full-name "Ernest" --role accountant --phone 07XXXXXXXX
+dc exec api python tasks.py seed-user --email dispatch@kulmax.rw --full-name "Dispatcher name" --role staff --phone 07XXXXXXXX
+
+# 3. the sales sheet (backend/seed_data/, comes with the code: nothing to copy)
+dc exec api python tasks.py import-sales seed_data/sales-2026-07-to-11.csv --recorder-email ernest@kulmax.rw
+dc exec api python tasks.py import-sales seed_data/sales-2026-07-to-11.csv --recorder-email ernest@kulmax.rw --apply
+```
+- `remove-sample` deletes only what `seed-sample` made (`@sample.kulmax.rw`, `RAS 90x S`, their
+  orders, sales, readings, incidents, inquiries), in one transaction.
+- `import-sales` creates the trucks and categories, and turns the newest 10 rows into delivered
+  orders. It records the sales under `--recorder-email`: Ernest's account from `seed-user`
+  (if that account doesn't exist, it creates it deactivated).
+- Staff then: your admin, Ernest (accountant), one dispatcher (staff). Others: deactivate them
+  in Users.
+  Rows already imported (same payment reference) are skipped, so a second run adds nothing.
+
 ## 4. Not set up yet
-- **Email**: not sent yet (Phase 6). With `PRINT_CLIENT_EMAILS=true`, signup-verification and
-  password-reset links appear in `dc logs api` so you can send them by hand.
-- **Email to staff**: alerts go to WhatsApp and the dashboard bell only until an email provider
-  is chosen.
+- **Email to staff about incidents**: alerts go to WhatsApp and the dashboard bell; incident
+  emails come later.
 - **API docs**: off in production. To look at them briefly, set `EXPOSE_DOCS=true`, run
   `dc up -d api`, then set it back.

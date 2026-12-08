@@ -134,12 +134,12 @@ Client-portal fixtures in `tests/features/clients/conftest.py`: `make_client(...
 | Feature | Status |
 |---|---|
 | auth, users | implemented (`/ops`, `aud=staff`) |
-| clients | implemented (emails sent once `notifications` is built; dev prints them, see Commands) |
+| clients | implemented (verify / reset emails sent by `notifications`; dev prints them, see Commands) |
 | inquiries | implemented (website contact form → admin dashboard) |
 | orders, order_messages | implemented without dispatch/delivery (Phase 2); Phase 5 adds them |
 | sales | implemented, linked to orders, correctable (Phase 3) |
 | vehicles | truck list with capacity (no limits: they live on orders) |
-| notifications | bell feed, queued client emails, staff WhatsApp alerts via OpenWA + reminders + log (Phase 6a); email sending: later |
+| notifications | bell feed, staff WhatsApp alerts via OpenWA + reminders + log (Phase 6a); client email via SMTP (Titan): verify / reset + order (payment) emails |
 | api_keys | implemented (Phase 5: one key per hardware provider; `tasks.py create-api-key`) |
 | readings, incidents, tracking | implemented; Phase 5: no sensors (plate → truck, time → order, No data job) |
 | sensors | retired 2026-12-05 (no sensor registry) |
@@ -158,5 +158,6 @@ with a default `DATABASE_URL`, a weak `JWT_SECRET` or non-https `CORS_ORIGINS`, 
 off unless `EXPOSE_DOCS=true`. Migrations run from `deploy.sh`, not on container start.
 
 ## Deferred (decided to postpone)
-- Email provider (dev/tests use the fake sender; `EMAIL_BACKEND=fake`). WhatsApp: `WHATSAPP_BACKEND=fake`
-  in dev/tests; OpenWA runs as the `openwa` container (deploy/DEPLOY.md "WhatsApp alerts").
+- Staff incident emails. Dev/tests use the fake email sender (`EMAIL_BACKEND=fake`; dev prints
+  client emails to the API console). WhatsApp: `WHATSAPP_BACKEND=fake` in dev/tests;
+  OpenWA runs as the `openwa` container (deploy/DEPLOY.md "WhatsApp alerts").

@@ -1,0 +1,131 @@
+"""`tasks.py remove-sample` and `tasks.py import-sales` (app/remove_sample.py,
+app/import_sales.py)."""
+
+from datetime import date
+from pathlib import Path
+
+from sqlalchemy import func, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app import remove_sample, sample_data
+from app.core.roles import Role
+from app.features.orders.models import Order, OrderStatus
+from app.features.sales.models import Sale, SaleCategory
+from app.features.users.models import User
+from app.features.vehicles.models import Vehicle
+from app.import_sales import import_rows, read_sheet
+from tests.conftest import MakeUser
+
+HEADER = (
+    ",Date,Order,Origin,Destination,Distance in Km (Estimation),Plate,Method,"
+    "Payment Reference,Client Names,Amount RWF,Category,Recorded by,Note\n"
+)
+ROWS = [
+    '1,2026-07-01 12:18:38,#001,Remera,Kimironko,1,RAJ502Z,momo,111,Ben,"15,000",'
+    "furniture,Ernest,\n",
+    '2,2026-07-02 08:17:51,#002,Kabarore,Masoro,130,RA502Z,momo,222,Souk Farms,"291,300",'
+    "Fresh produce,Ernest,\n",
+    '3,2026-07-06 00:45:29,#003,Kigali,Bukavu,270,RAJ 503Z,momo,333,Aimable,"400,000",'
+    "Assorted goos,Ernest,Paid late\n",
+    '4,2026-07-10 14:47:42,#004,Nyagatare,Masoro,180,RAJ503Z,momo,444,Souk Farms,"300,000",'
+    "Fresh produce,Ernest,\n",
+    ",,,,,,,,,,,,,\n",
+]
+
+
+def _sheet(tmp_path: Path) -> Path:
+    path = tmp_path / "sales.csv"
+    path.write_text(HEADER + "".join(ROWS), encoding="utf-8")
+    return path
+
+
+async def _count(session: AsyncSession, model: type, *where: object) -> int:
+    return int(await session.scalar(select(func.count()).select_from(model).where(*where)) or 0)
+
+
+# --- import-sales ------------------------------------------------------------------------------
+
+
+def test_sheet_is_read_and_tidied(tmp_path: Path) -> None:
+    rows = read_sheet(_sheet(tmp_path))
+
+    assert len(rows) == 4  # the empty row is skipped
+    assert [r.plate for r in rows] == ["RAJ502Z", "RAJ502Z", "RAJ503Z", "RAJ503Z"]
+    assert [r.category for r in rows][:3] == ["Furniture", "Fresh produce", "Assorted goods"]
+    assert rows[1].amount == 291_300
+    assert rows[0].sale_date == date(2026, 7, 1)
+
+
+async def test_import_records_every_row_and_makes_the_newest_orders(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    rows = sorted(read_sheet(_sheet(tmp_path)), key=lambda r: r.when)
+
+    sales, orders = await import_rows(session, rows, "ernest@kulmax.rw", orders=2)
+
+    assert (sales, orders) == (4, 2)
+    ernest = (
+        await session.execute(select(User).where(User.email == "ernest@kulmax.rw"))
+    ).scalar_one()
+    assert ernest.role == Role.ACCOUNTANT
+    assert ernest.is_active is False  # an admin sets a password and turns it on
+    imported = (await session.execute(select(Sale).order_by(Sale.sale_date))).scalars().all()
+    assert [s.payment_reference for s in imported] == ["111", "222", "333", "444"]
+    assert all(s.recorded_by == ernest.id for s in imported)
+    assert imported[0].client_name == "Ben"
+    assert imported[2].note is not None
+    assert imported[2].note.endswith("(recorded by Ernest). Paid late")
+    plates = set((await session.execute(select(Vehicle.plate))).scalars().all())
+    assert {"RAJ502Z", "RAJ503Z"} <= plates
+    names = set((await session.execute(select(SaleCategory.name))).scalars().all())
+    assert {"Furniture", "Assorted goods", "Fresh produce"} <= names
+
+    # The two newest rows are delivered, paid orders dated on the trip's day.
+    made = (await session.execute(select(Order).order_by(Order.created_at))).scalars().all()
+    assert [o.status for o in made] == [OrderStatus.DELIVERED, OrderStatus.DELIVERED]
+    assert [o.contact_name for o in made] == ["Aimable", "Souk Farms"]
+    assert [o.collection_date for o in made] == [date(2026, 7, 6), date(2026, 7, 10)]
+    assert made[1].agreed_price_rwf == 300_000
+    assert {s.order_id for s in imported[2:]} == {o.id for o in made}
+
+
+async def test_import_twice_adds_nothing(session: AsyncSession, tmp_path: Path) -> None:
+    rows = sorted(read_sheet(_sheet(tmp_path)), key=lambda r: r.when)
+    await import_rows(session, rows, "ernest@kulmax.rw", orders=1)
+
+    again = await import_rows(session, rows, "ernest@kulmax.rw", orders=1)
+
+    assert again == (0, 0)
+    assert await _count(session, Sale) == 4
+
+
+# --- remove-sample -----------------------------------------------------------------------------
+
+
+async def test_remove_sample_deletes_only_the_sample_data(
+    session: AsyncSession, tmp_path: Path, make_user: MakeUser
+) -> None:
+    real_admin = await make_user(Role.ADMIN, email="boss@kulmax.rw")
+    rows = sorted(read_sheet(_sheet(tmp_path)), key=lambda r: r.when)
+    await import_rows(session, rows, "ernest@kulmax.rw", orders=1)
+    await sample_data.seed(session, "sample-pass-1")
+    conn = await session.connection()
+
+    found = await remove_sample.find(conn)
+    assert len(found["users"]) == 3
+    assert len(found["vehicles"]) == 5
+    assert len(found["orders"]) == 15
+    assert len(found["sales"]) == 6
+    assert found["readings"]
+    assert found["incidents"]
+
+    await remove_sample.delete(conn, found)
+
+    after = await remove_sample.find(conn)
+    assert all(not ids for ids in after.values())
+    # The real data is untouched.
+    assert await _count(session, Sale) == 4
+    assert await _count(session, Order) == 1
+    assert await _count(session, User, User.id == real_admin.id) == 1
+    left = await conn.scalar(text("SELECT count(*) FROM users WHERE email LIKE '%sample%'"))
+    assert left == 0

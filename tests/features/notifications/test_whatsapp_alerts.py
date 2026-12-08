@@ -265,7 +265,11 @@ async def test_disconnection_is_reported_once(
     await service.check_whatsapp_session(session)
 
     bell = (await client.get(f"{NOTIFY}/feed", headers=h)).json()
-    assert [e["template"] for e in bell["items"]] == ["whatsapp_connected", "whatsapp_disconnected"]
+    # One entry each way. Both rows share the test transaction's timestamp, so order is not fixed.
+    assert sorted(e["template"] for e in bell["items"]) == [
+        "whatsapp_connected",
+        "whatsapp_disconnected",
+    ]
 
 
 async def test_settings_status_and_log_are_admin_only(

@@ -7,7 +7,7 @@ from datetime import date
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import CurrentClient, get_current_client
+from app.core.auth import CurrentClient, get_verified_client
 from app.core.db import get_session
 from app.core.errors import ERROR_RESPONSES
 from app.core.pagination import Page, PageParams, page_params
@@ -27,7 +27,7 @@ router = APIRouter(prefix="/orders", tags=["client-orders"], responses=ERROR_RES
 @router.post("", response_model=OrderClientOut, status_code=status.HTTP_201_CREATED)
 async def create_order(
     data: OrderClientCreate,
-    client: CurrentClient = Depends(get_current_client),
+    client: CurrentClient = Depends(get_verified_client),
     session: AsyncSession = Depends(get_session),
 ) -> OrderClientOut:
     order = await service.create_client_order(session, client, data)
@@ -40,7 +40,7 @@ async def list_orders(
     status: list[OrderStatus] = Query(default=[]),
     from_: date | None = Query(None, alias="from", description="Created on or after (Kigali date)"),
     to: date | None = Query(None, description="Created on or before (Kigali date)"),
-    client: CurrentClient = Depends(get_current_client),
+    client: CurrentClient = Depends(get_verified_client),
     session: AsyncSession = Depends(get_session),
 ) -> Page[OrderClientListOut]:
     orders, total = await service.list_client_orders(
@@ -57,7 +57,7 @@ async def list_orders(
 @router.get("/{order_id}", response_model=OrderClientOut)
 async def get_order(
     order_id: uuid.UUID,
-    client: CurrentClient = Depends(get_current_client),
+    client: CurrentClient = Depends(get_verified_client),
     session: AsyncSession = Depends(get_session),
 ) -> OrderClientOut:
     order = await service.get_client_order(session, client.id, order_id)
@@ -68,7 +68,7 @@ async def get_order(
 async def update_order(
     order_id: uuid.UUID,
     data: OrderClientUpdate,
-    client: CurrentClient = Depends(get_current_client),
+    client: CurrentClient = Depends(get_verified_client),
     session: AsyncSession = Depends(get_session),
 ) -> OrderClientOut:
     order = await service.update_client_order(session, client.id, order_id, data)
@@ -79,7 +79,7 @@ async def update_order(
 async def cancel_order(
     order_id: uuid.UUID,
     data: OrderCancelIn | None = None,
-    client: CurrentClient = Depends(get_current_client),
+    client: CurrentClient = Depends(get_verified_client),
     session: AsyncSession = Depends(get_session),
 ) -> OrderClientOut:
     order = await service.cancel_client_order(session, client.id, order_id, data or OrderCancelIn())
