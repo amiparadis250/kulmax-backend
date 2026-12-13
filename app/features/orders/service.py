@@ -883,6 +883,17 @@ async def backdate_for_import(session: AsyncSession, order_id: uuid.UUID, at: da
     await session.commit()
 
 
+async def set_trip_for_import(
+    session: AsyncSession, order_id: uuid.UUID, dispatched: datetime, delivered: datetime
+) -> None:
+    """Imported history only (app/seed_incidents.py): the trip's real length, so readings sent
+    for it are matched to it (readings belong to the order on the truck at their time)."""
+    order = await get_order(session, order_id)
+    order.dispatched_at = dispatched
+    order.delivered_at = delivered
+    await session.commit()
+
+
 async def dispatched_cold_chain_orders(session: AsyncSession) -> Sequence[Order]:
     """Cold-chain orders on the road now, with their truck (the no-data check)."""
     return await repository.dispatched_cold_chain(session)

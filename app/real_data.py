@@ -7,8 +7,8 @@ Runs the two steps in order:
 
 Without `--apply` both only show what they would do. Take a backup first (`./backup.sh`).
 
-    python tasks.py real-data --recorder-email ernest@kulmax.rw            # look
-    python tasks.py real-data --recorder-email ernest@kulmax.rw --apply    # do it
+    python tasks.py real-data --recorder-email ernest@kulmax.com            # look
+    python tasks.py real-data --recorder-email ernest@kulmax.com --apply    # do it
 """
 
 import argparse

@@ -40,6 +40,20 @@ async def find_by_email(session: AsyncSession, email: str) -> User | None:
     return await repository.get_by_email(session, _normalize_email(email))
 
 
+async def change_email(session: AsyncSession, old: str, new: str) -> User:
+    """Give an account a new login email (`tasks.py change-email`); everything else stays."""
+    user = await repository.get_by_email(session, _normalize_email(old))
+    if user is None:
+        raise NotFoundError(f"No user with the email {old}")
+    new_email = _normalize_email(new)
+    if new_email != user.email and await repository.get_by_email(session, new_email):
+        raise ConflictError("A user with this email already exists", code="email_taken")
+    user.email = new_email
+    await session.commit()
+    await session.refresh(user)
+    return user
+
+
 async def names_by_ids(session: AsyncSession, user_ids: set[uuid.UUID]) -> dict[uuid.UUID, str]:
     """Full names for showing "done by" columns in other features (missing ids are left out)."""
     if not user_ids:

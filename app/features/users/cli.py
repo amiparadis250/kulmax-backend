@@ -1,7 +1,7 @@
 r"""Command line for the users feature.
 
-    uv run python tasks.py seed-admin --email admin@kulmax.rw --full-name "Admin"
-    uv run python tasks.py seed-user --email dispatch@kulmax.rw --full-name "Jean" \
+    uv run python tasks.py seed-admin --email admin@kulmax.com --full-name "Admin"
+    uv run python tasks.py seed-user --email dispatch@kulmax.com --full-name "Jean" \
         --role staff --phone 0788123456
     uv run python tasks.py seed-demo            # development only
 
@@ -21,6 +21,7 @@ from pydantic import ValidationError
 
 from app.core.config import get_settings
 from app.core.db import get_engine, get_session_factory
+from app.core.errors import AppError
 from app.core.roles import Role
 from app.features.clients import service as clients_service
 from app.features.clients.models import BusinessCategory, ClientType, TransportNeeded
@@ -103,6 +104,26 @@ async def _seed_user(
     return 0
 
 
+async def _change_email(old: str, new: str) -> int:
+    from email_validator import EmailNotValidError, validate_email
+
+    try:
+        validate_email(new, check_deliverability=False)
+    except EmailNotValidError as exc:
+        print(f"Invalid email: {exc}", file=sys.stderr)
+        return 1
+    try:
+        async with get_session_factory()() as session:
+            user = await service.change_email(session, old, new)
+    except AppError as exc:
+        print(exc.message, file=sys.stderr)
+        return 1
+    finally:
+        await get_engine().dispose()
+    print(f"{old} now signs in as {user.email} ({user.role})")
+    return 0
+
+
 async def _seed_demo(password: str) -> int:
     try:
         async with get_session_factory()() as session:
@@ -136,6 +157,9 @@ def main(argv: list[str] | None = None) -> int:
     one.add_argument("--role", required=True, choices=[r.value for r in Role])
     one.add_argument("--phone", help="Needed for WhatsApp alerts (admins and dispatchers)")
     one.add_argument("--password", help="Else asked for (not shown on screen)")
+    move = sub.add_parser("change-email", help="Give a staff account a new login email")
+    move.add_argument("old", help="The current email")
+    move.add_argument("new", help="The new email")
     sub.add_parser("seed-demo", help="Development only: demo staff per role + demo clients")
     args = parser.parse_args(argv)
     settings = get_settings()
@@ -148,6 +172,9 @@ def main(argv: list[str] | None = None) -> int:
             print("Set SEED_DEMO_PASSWORD (8+ characters) in .env first.", file=sys.stderr)
             return 1
         return asyncio.run(_seed_demo(settings.seed_demo_password))
+
+    if args.command == "change-email":
+        return asyncio.run(_change_email(args.old, args.new))
 
     if args.command == "seed-user":
         password = args.password or getpass.getpass(f"Password for {args.email} (min 8 chars): ")

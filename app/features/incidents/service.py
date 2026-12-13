@@ -465,6 +465,23 @@ async def resolve(
     return await get_incident(session, incident.id)
 
 
+async def backdate_handling_for_import(
+    session: AsyncSession, incident_id: uuid.UUID, acknowledged_at: datetime, resolved_at: datetime
+) -> None:
+    """Example history only (app/seed_incidents.py): handled during the trip, not today."""
+    incident = await get_incident(session, incident_id)
+    incident.acknowledged_at = acknowledged_at
+    incident.resolved_at = resolved_at
+    await session.commit()
+
+
+async def for_order(session: AsyncSession, order_id: uuid.UUID) -> Sequence[Incident]:
+    rows, _ = await repository.list_incidents(
+        session, IncidentFilters(order_id=order_id), offset=0, limit=50
+    )
+    return rows
+
+
 async def incidents_between(
     session: AsyncSession,
     *,

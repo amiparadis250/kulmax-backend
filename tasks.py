@@ -13,12 +13,14 @@ Tasks:
   makemigration "message"   alembic revision --autogenerate
   seed-admin  create the first admin user (see --help)
   seed-user   create a staff account of any role: --email --full-name --role [--phone]
+  change-email  give a staff account a new login email: OLD NEW
   seed-demo   development only: demo staff per role + demo clients (SEED_DEMO_PASSWORD)
   create-api-key  API key for the hardware gateway (--name, --mode test|live)
   seed-sample sample staff, clients, trucks, orders, sales, readings (see app/sample_data.py)
   remove-sample  delete the sample data (dry run unless --apply; app/remove_sample.py)
   import-sales   import the real sales sheet CSV (dry run unless --apply; app/import_sales.py)
   real-data      both: remove-sample, then import seed_data/ sales + 10 orders (--recorder-email)
+  seed-incidents example incidents + readings on 3 imported cold-chain trips (--admin-email)
   simulate-gateway  development only: drive demo trucks, post gateway readings (see --help)
 """
 
@@ -42,12 +44,14 @@ TASKS: dict[str, list[list[str]]] = {
     "makemigration": [[PY, "-m", "alembic", "revision", "--autogenerate", "-m"]],
     "seed-admin": [[PY, "-m", "app.features.users.cli", "seed-admin"]],
     "seed-user": [[PY, "-m", "app.features.users.cli", "seed-user"]],
+    "change-email": [[PY, "-m", "app.features.users.cli", "change-email"]],
     "seed-demo": [[PY, "-m", "app.features.users.cli", "seed-demo"]],
     "create-api-key": [[PY, "-m", "app.features.api_keys.cli", "create"]],
     "seed-sample": [[PY, "-m", "app.sample_data"]],
     "remove-sample": [[PY, "-m", "app.remove_sample"]],
     "import-sales": [[PY, "-m", "app.import_sales"]],
     "real-data": [[PY, "-m", "app.real_data"]],
+    "seed-incidents": [[PY, "-m", "app.seed_incidents"]],
     "simulate-gateway": [[PY, "scripts/simulate_gateway.py"]],
 }
 

@@ -16,8 +16,8 @@ functions the API uses (so every business rule applies):
 Rows whose payment reference is already in Kulmax are skipped, so running it twice is safe.
 Without `--apply` it only reads the sheet and shows what it would do (a dry run).
 
-    python tasks.py import-sales sales.csv --recorder-email ernest@kulmax.rw          # look
-    python tasks.py import-sales sales.csv --recorder-email ernest@kulmax.rw --apply  # import
+    python tasks.py import-sales sales.csv --recorder-email ernest@kulmax.com          # look
+    python tasks.py import-sales sales.csv --recorder-email ernest@kulmax.com --apply  # import
 """
 
 import argparse

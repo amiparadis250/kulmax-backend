@@ -217,8 +217,8 @@ Both commands only **show** what they would do unless you add `--apply`. Take a 
 One command does both steps (erase the sample data, then insert `seed_data/` sales with the
 newest 10 as delivered orders); the step-by-step commands follow below it.
 ```bash
-dc exec api python tasks.py real-data --recorder-email ernest@kulmax.rw           # look
-dc exec api python tasks.py real-data --recorder-email ernest@kulmax.rw --apply   # do it
+dc exec api python tasks.py real-data --recorder-email ernest@kulmax.com           # look
+dc exec api python tasks.py real-data --recorder-email ernest@kulmax.com --apply   # do it
 ```
 
 ```bash
@@ -230,12 +230,12 @@ dc exec api python tasks.py remove-sample --apply      #    delete the sample da
 
 # the 3 staff accounts (each asks for a password; safe to run again)
 dc exec api python tasks.py seed-admin --email admin@kulmaxapp.tech --full-name "Your Name"
-dc exec api python tasks.py seed-user --email ernest@kulmax.rw --full-name "Ernest" --role accountant --phone 07XXXXXXXX
-dc exec api python tasks.py seed-user --email dispatch@kulmax.rw --full-name "Dispatcher name" --role staff --phone 07XXXXXXXX
+dc exec api python tasks.py seed-user --email ernest@kulmax.com --full-name "Ernest" --role accountant --phone 07XXXXXXXX
+dc exec api python tasks.py seed-user --email dispatch@kulmax.com --full-name "Dispatcher name" --role staff --phone 07XXXXXXXX
 
 # 3. the sales sheet (backend/seed_data/, comes with the code: nothing to copy)
-dc exec api python tasks.py import-sales seed_data/sales-2026-07-to-11.csv --recorder-email ernest@kulmax.rw
-dc exec api python tasks.py import-sales seed_data/sales-2026-07-to-11.csv --recorder-email ernest@kulmax.rw --apply
+dc exec api python tasks.py import-sales seed_data/sales-2026-07-to-11.csv --recorder-email ernest@kulmax.com
+dc exec api python tasks.py import-sales seed_data/sales-2026-07-to-11.csv --recorder-email ernest@kulmax.com --apply
 ```
 - `remove-sample` deletes only what `seed-sample` made (`@sample.kulmax.rw`, `RAS 90x S`, their
   orders, sales, readings, incidents, inquiries), in one transaction.
@@ -245,6 +245,17 @@ dc exec api python tasks.py import-sales seed_data/sales-2026-07-to-11.csv --rec
 - Staff then: your admin, Ernest (accountant), one dispatcher (staff). Others: deactivate them
   in Users.
   Rows already imported (same payment reference) are skipped, so a second run adds nothing.
+
+### Example incidents (optional)
+The sales sheet has no temperature data, so incident and temperature screens are empty until a
+gateway sends readings. `seed-incidents` adds examples through the real path: readings for the
+3 newest imported cold-chain trips (too warm, too cold, door open), the incidents those readings
+open, each acknowledged and resolved by the admin with the note "Example incident
+(seed-incidents)". No WhatsApp alerts are sent for them. Safe to run twice.
+```bash
+dc exec api python tasks.py seed-incidents --admin-email admin@kulmax.com          # look
+dc exec api python tasks.py seed-incidents --admin-email admin@kulmax.com --apply  # add
+```
 
 ## 4. Not set up yet
 - **Email to staff about incidents**: alerts go to WhatsApp and the dashboard bell; incident

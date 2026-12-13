@@ -129,3 +129,44 @@ async def test_remove_sample_deletes_only_the_sample_data(
     assert await _count(session, User, User.id == real_admin.id) == 1
     left = await conn.scalar(text("SELECT count(*) FROM users WHERE email LIKE '%sample%'"))
     assert left == 0
+
+
+# --- seed-incidents ----------------------------------------------------------------------------
+
+
+async def test_example_incidents_come_from_readings_and_are_resolved(
+    session: AsyncSession, tmp_path: Path, make_user: MakeUser
+) -> None:
+    import random
+
+    from app import seed_incidents
+    from app.core.auth import CurrentUser
+    from app.features.incidents.models import Incident, IncidentStatus
+    from app.features.notifications.models import Channel, Notification
+    from app.features.readings.models import Reading
+
+    admin = await make_user(Role.ADMIN)
+    rows = sorted(read_sheet(_sheet(tmp_path)), key=lambda r: r.when)
+    await import_rows(session, rows, "ernest@kulmax.com", orders=3)
+    me = CurrentUser(id=admin.id, email=admin.email, full_name=admin.full_name, role=Role.ADMIN)
+
+    trips = await seed_incidents._trips(session, 3)
+    assert len(trips) == 2  # the two fresh-produce (cold-chain) orders; goods are not cold
+    rng = random.Random(1)  # noqa: S311 - example values
+    made = await seed_incidents.add_examples(session, me, trips, rng)
+
+    incidents = (await session.execute(select(Incident))).scalars().all()
+    assert made == len(incidents) == 2
+    assert {i.type.value for i in incidents} == {"high", "low"}
+    assert all(i.status == IncidentStatus.RESOLVED for i in incidents)
+    assert all(i.resolution_note == seed_incidents.NOTE for i in incidents)
+    for i in incidents:
+        assert i.acknowledged_at is not None
+        assert i.resolved_at is not None
+        assert i.opened_at < i.acknowledged_at < i.resolved_at
+        assert i.order_id in {t.id for t in trips}
+    assert await _count(session, Reading) > 80
+    # Past trips: no WhatsApp alert was queued.
+    assert await _count(session, Notification, Notification.channel == Channel.WHATSAPP) == 0
+    # Running it again finds no trip left.
+    assert await seed_incidents._trips(session, 3) == []

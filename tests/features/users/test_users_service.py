@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import CurrentUser
-from app.core.errors import BusinessRuleError
+from app.core.errors import BusinessRuleError, ConflictError, NotFoundError
 from app.core.roles import Role
 from app.features.users import service
 from app.features.users.models import User
@@ -99,3 +99,16 @@ async def test_seed_user_creates_any_role_once(session: AsyncSession) -> None:
     )
     assert created_again is False
     assert (again.id, again.role, again.full_name) == (user.id, Role.STAFF, "Jean Dispatcher")
+
+
+async def test_change_email_keeps_the_account(session: AsyncSession, make_user: MakeUser) -> None:
+    user = await make_user(Role.ACCOUNTANT, email="ernest@kulmax.rw")
+    await make_user(Role.STAFF, email="taken@kulmax.com")
+
+    moved = await service.change_email(session, "Ernest@Kulmax.rw", "Ernest@Kulmax.com")
+
+    assert (moved.id, moved.email, moved.role) == (user.id, "ernest@kulmax.com", Role.ACCOUNTANT)
+    with pytest.raises(ConflictError):
+        await service.change_email(session, "ernest@kulmax.com", "taken@kulmax.com")
+    with pytest.raises(NotFoundError):
+        await service.change_email(session, "nobody@kulmax.rw", "x@kulmax.com")
