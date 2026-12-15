@@ -19,6 +19,7 @@ Tasks:
   seed-sample sample staff, clients, trucks, orders, sales, readings (see app/sample_data.py)
   remove-sample  delete the sample data (dry run unless --apply; app/remove_sample.py)
   import-sales   import the real sales sheet CSV (dry run unless --apply; app/import_sales.py)
+  import-expenses  import the real expenses sheet CSV (dry run unless --apply)
   real-data      both: remove-sample, then import seed_data/ sales + 10 orders (--recorder-email)
   seed-incidents example incidents + readings on 3 imported cold-chain trips (--admin-email)
   seed-finance   3 test money accounts + 5 test expenses / payables (--admin-email; --remove)
@@ -51,6 +52,7 @@ TASKS: dict[str, list[list[str]]] = {
     "seed-sample": [[PY, "-m", "app.sample_data"]],
     "remove-sample": [[PY, "-m", "app.remove_sample"]],
     "import-sales": [[PY, "-m", "app.import_sales"]],
+    "import-expenses": [[PY, "-m", "app.import_expenses"]],
     "real-data": [[PY, "-m", "app.real_data"]],
     "seed-incidents": [[PY, "-m", "app.seed_incidents"]],
     "seed-finance": [[PY, "-m", "app.seed_finance"]],

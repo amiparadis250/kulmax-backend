@@ -246,6 +246,15 @@ dc exec api python tasks.py import-sales seed_data/sales-2026-07-to-11.csv --rec
   in Users.
   Rows already imported (same payment reference) are skipped, so a second run adds nothing.
 
+### Real expenses
+`seed_data/expenses-2026-07-to-11.csv` (693 MoMo expenses, Jul – Nov 2026) becomes paid expenses
+on the money account named like its "paid through" column (create "MTN MOMO" in Finance first).
+Rows already there (same reference) are skipped.
+```bash
+dc exec api python tasks.py import-expenses seed_data/expenses-2026-07-to-11.csv --recorder-email ernest@kulmax.com          # look
+dc exec api python tasks.py import-expenses seed_data/expenses-2026-07-to-11.csv --recorder-email ernest@kulmax.com --apply  # import
+```
+
 ### Example incidents (optional)
 The sales sheet has no temperature data, so incident and temperature screens are empty until a
 gateway sends readings. `seed-incidents` adds examples through the real path: readings for the

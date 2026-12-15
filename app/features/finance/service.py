@@ -1323,6 +1323,11 @@ SEED_NOTE = "Test data (seed-finance)"
 SEED_CODES = ("TEST-CASH", "TEST-MOMO", "TEST-BANK")
 
 
+async def expense_references_taken(session: AsyncSession, references: Sequence[str]) -> set[str]:
+    """References already recorded on an expense (so an import can skip those rows)."""
+    return await repository.references_in(session, references)
+
+
 async def seed_accounts_exist(session: AsyncSession) -> bool:
     return bool(await repository.accounts_with_codes(session, SEED_CODES))
 

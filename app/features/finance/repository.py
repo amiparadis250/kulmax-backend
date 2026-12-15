@@ -672,6 +672,16 @@ async def accounts_with_codes(
     return rows.scalars().all()
 
 
+async def references_in(session: AsyncSession, references: Sequence[str]) -> set[str]:
+    """Which of these references already belong to an expense."""
+    if not references:
+        return set()
+    rows = await session.execute(
+        select(Expense.reference).where(Expense.reference.in_(list(references)))
+    )
+    return {r for r in rows.scalars().all() if r is not None}
+
+
 async def expenses_with_note(session: AsyncSession, note: str) -> Sequence[Expense]:
     return (await session.execute(select(Expense).where(Expense.note == note))).scalars().all()
 

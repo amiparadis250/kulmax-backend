@@ -242,3 +242,55 @@ async def test_finance_test_data_is_added_once_and_removed_cleanly(
     assert (
         await session.execute(select(func.count()).select_from(ExpensePayment))
     ).scalar_one() == 0
+
+
+# --- import-expenses ---------------------------------------------------------------------------
+
+EXPENSES_CSV = """Date,Category,Merchant,reason,reference,truck,amount,paid through
+01/07/2026 09:12,Maintenance and Spare,2.50795E+11,,28897616403,,600,MTN MoMo
+01/07/2026 10:24,Fuel,333388 | 250782624459,Diesel,28899144887,,60000,MTN MoMo
+02/07/2026 22:14,Mileage,2.50789E+11,,28939292265,,"15,000",MTN MoMo
+"""
+
+
+async def test_import_expenses_records_each_row_once(
+    session: AsyncSession, tmp_path: Path, make_user: MakeUser
+) -> None:
+    from app.features.finance import service as finance
+    from app.features.finance.models import Expense, ExpensePayment
+    from app.features.finance.schemas import AccountCreate
+    from app.features.sales.models import PaymentMethod
+    from app.import_expenses import import_rows as import_expenses
+    from app.import_expenses import read_sheet as read_expenses
+
+    ernest = await make_user(Role.ACCOUNTANT, email="ernest@kulmax.com")
+    momo = await finance.create_account(
+        session,
+        AccountCreate(
+            name="MTN MOMO",
+            code="8848088",
+            category="mobile_money",
+            account_type=PaymentMethod.MOBILE_MONEY,
+            opening_balance=0,
+        ),
+    )
+    sheet = tmp_path / "expenses.csv"
+    sheet.write_text(EXPENSES_CSV, encoding="utf-8")
+    rows = read_expenses(sheet)
+    assert [r.category for r in rows] == ["Maintenance and spares", "Fuel", "Mileage"]
+
+    assert await import_expenses(session, rows, "ernest@kulmax.com") == (3, 0)
+    saved = (await session.execute(select(Expense).order_by(Expense.reference))).scalars().all()
+    assert [e.payee for e in saved] == [None, "333388 | 250782624459", None]
+    assert saved[1].description == "Diesel"
+    assert saved[2].amount == 15_000
+    assert saved[0].note == "Imported from the expenses sheet, 09:12"
+    assert all(e.recorded_by == ernest.id and e.amount_paid == e.amount for e in saved)
+    payments = (await session.execute(select(ExpensePayment))).scalars().all()
+    assert {p.account_id for p in payments} == {momo.id}
+    names = {c.name for c in await finance.list_categories(session)}
+    assert {"Maintenance and spares", "Mileage", "Fuel"} <= names
+
+    assert await import_expenses(session, rows, "ernest@kulmax.com") == (0, 3)
+    count = select(func.count()).select_from(Expense)
+    assert (await session.execute(count)).scalar_one() == 3
