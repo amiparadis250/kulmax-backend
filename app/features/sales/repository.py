@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import ColumnElement, func, select
+from sqlalchemy import ColumnElement, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.features.sales.models import PaymentMethod, Sale, SaleCategory
@@ -131,3 +131,54 @@ async def payment_references(session: AsyncSession) -> set[str]:
         select(Sale.payment_reference).where(Sale.payment_reference.is_not(None))
     )
     return {ref for ref in result.scalars().all() if ref}
+
+
+# --- money accounts (finance.md) ---------------------------------------------------------------
+
+
+async def totals_by_account(
+    session: AsyncSession, date_from: date | None = None, date_to: date | None = None
+) -> dict[uuid.UUID, Decimal]:
+    where: list[ColumnElement[bool]] = [Sale.account_id.is_not(None)]
+    if date_from is not None:
+        where.append(Sale.sale_date >= date_from)
+    if date_to is not None:
+        where.append(Sale.sale_date <= date_to)
+    rows = await session.execute(
+        select(Sale.account_id, func.sum(Sale.amount)).where(*where).group_by(Sale.account_id)
+    )
+    return {a: Decimal(s or 0) for a, s in rows.all() if a is not None}
+
+
+async def unassigned_by_method(session: AsyncSession) -> list[tuple[PaymentMethod, int, Decimal]]:
+    rows = await session.execute(
+        select(Sale.payment_method, func.count(), func.sum(Sale.amount))
+        .where(Sale.account_id.is_(None))
+        .group_by(Sale.payment_method)
+        .order_by(Sale.payment_method)
+    )
+    return [(m, int(n), Decimal(s or 0)) for m, n, s in rows.all()]
+
+
+async def assign_account(
+    session: AsyncSession, method: PaymentMethod, account_id: uuid.UUID
+) -> tuple[int, Decimal]:
+    where = (Sale.account_id.is_(None), Sale.payment_method == method)
+    count, amount = (
+        await session.execute(
+            select(func.count(), func.coalesce(func.sum(Sale.amount), 0)).where(*where)
+        )
+    ).one()
+    await session.execute(update(Sale).where(*where).values(account_id=account_id))
+    return int(count), Decimal(amount or 0)
+
+
+async def received_into(session: AsyncSession, account_id: uuid.UUID) -> Sequence[Sale]:
+    """Every sale received into this money account (an account statement, finance.md)."""
+    rows = await session.execute(select(Sale).where(Sale.account_id == account_id))
+    return rows.scalars().all()
+
+
+async def has_sales_in(session: AsyncSession, account_id: uuid.UUID) -> bool:
+    found = await session.execute(select(Sale.id).where(Sale.account_id == account_id).limit(1))
+    return found.first() is not None

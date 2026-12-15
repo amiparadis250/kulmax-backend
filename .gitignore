@@ -10,3 +10,4 @@ htmlcov/
 data/
 .env.local
 *.sql.gz
+uploads/

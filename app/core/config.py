@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     # log. Always on in development; turn on in production only while no email provider is set.
     print_client_emails: bool = False
     business_timezone: str = "Africa/Kigali"
+    # Uploaded files (expense receipts). A Docker volume in production (/app/uploads).
+    uploads_dir: str = "uploads"
 
     # Interactive API docs (/docs, /redoc, /openapi.json). Always on outside production; in
     # production only when this is true.

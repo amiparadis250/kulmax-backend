@@ -7,7 +7,7 @@ A sale linked to an order moves that order's paid total in the same transaction
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -48,6 +48,23 @@ def _check_date(sale_date: object) -> None:
         raise _fields({"sale_date": "The sale date cannot be in the future"})
 
 
+async def _account_names(session: AsyncSession, ids: set[uuid.UUID]) -> dict[uuid.UUID, str]:
+    from app.features.finance import service as finance_service  # finance imports sales
+
+    return await finance_service.account_names(session, ids)
+
+
+async def _check_account(
+    session: AsyncSession, account_id: uuid.UUID | None, *, keep: uuid.UUID | None = None
+) -> None:
+    """The money account must exist and be active; `keep` (the sale's current one) may not be."""
+    if account_id is None or account_id == keep:
+        return
+    from app.features.finance import service as finance_service  # finance imports sales
+
+    await finance_service.ensure_account_selectable(session, account_id, field="account_id")
+
+
 # --- views -------------------------------------------------------------------------------------
 
 
@@ -68,6 +85,7 @@ async def to_read(session: AsyncSession, sales: Sequence[Sale]) -> list[SaleRead
     categories = await repository.category_names(
         session, {s.category_id for s in sales if s.category_id}
     )
+    accounts = await _account_names(session, {s.account_id for s in sales if s.account_id})
 
     def client(s: Sale) -> tuple[str | None, str | None]:
         account = clients.get(s.client_id) if s.client_id else None
@@ -87,6 +105,8 @@ async def to_read(session: AsyncSession, sales: Sequence[Sale]) -> list[SaleRead
             currency="RWF",
             payment_method=s.payment_method,
             payment_reference=s.payment_reference,
+            account_id=s.account_id,
+            account_name=accounts.get(s.account_id) if s.account_id else None,
             note=s.note,
             client_id=s.client_id,
             client_name=client(s)[0],
@@ -237,6 +257,7 @@ async def record_sale(session: AsyncSession, user: CurrentUser, data: SaleCreate
         session, order, (data.client_id, data.client_name, data.client_phone)
     )
     await _check_category(session, data.category_id)
+    await _check_account(session, data.account_id)
     sale = Sale(
         sale_date=data.sale_date,
         order_id=data.order_id,
@@ -252,6 +273,7 @@ async def record_sale(session: AsyncSession, user: CurrentUser, data: SaleCreate
         currency="RWF",
         payment_method=data.payment_method,
         payment_reference=data.payment_reference,
+        account_id=data.account_id,
         note=data.note,
         recorded_by=user.id,
     )
@@ -309,6 +331,9 @@ async def update_sale(
             raise _fields({"category_id": "Choose a category"})
         await _check_category(session, changes["category_id"], keep=sale.category_id)
         sale.category_id = changes["category_id"]
+    if "account_id" in changes:
+        await _check_account(session, changes["account_id"], keep=sale.account_id)
+        sale.account_id = changes["account_id"]
     if "estimated_distance_km" in changes:
         sale.estimated_distance_km = _distance(changes["estimated_distance_km"])
     for name in (
@@ -415,3 +440,63 @@ async def update_category(
         category.is_active = changes["is_active"]
     await session.commit()
     return _category_read(category, await repository.category_sales_count(session, category.id))
+
+
+# --- money accounts (finance.md) -----------------------------------------------------
+
+
+async def totals_by_account(
+    session: AsyncSession, date_from: date | None = None, date_to: date | None = None
+) -> dict[uuid.UUID, Decimal]:
+    """Money received into each account (sales with an account), optionally for a period."""
+    return await repository.totals_by_account(session, date_from, date_to)
+
+
+async def unassigned_by_method(session: AsyncSession) -> list[tuple[PaymentMethod, int, Decimal]]:
+    """Sales with no account yet, per payment method: (method, count, amount)."""
+    return await repository.unassigned_by_method(session)
+
+
+async def assign_account(
+    session: AsyncSession, method: PaymentMethod, account_id: uuid.UUID
+) -> tuple[int, Decimal]:
+    """Put every sale of `method` that has no account into `account_id`. The caller commits."""
+    return await repository.assign_account(session, method, account_id)
+
+
+@dataclass(frozen=True)
+class ReceivedSale:
+    """A sale as a line of an account statement."""
+
+    id: uuid.UUID
+    sale_date: date
+    amount: Decimal
+    label: str
+    reference: str | None
+    created_at: datetime
+    recorded_by: uuid.UUID
+
+
+async def received_into(session: AsyncSession, account_id: uuid.UUID) -> list[ReceivedSale]:
+    sales = await repository.received_into(session, account_id)
+    refs = await orders_service.references_by_ids(
+        session, {s.order_id for s in sales if s.order_id}
+    )
+    return [
+        ReceivedSale(
+            id=s.id,
+            sale_date=s.sale_date,
+            amount=s.amount,
+            label=f"Payment for {refs[s.order_id]}"
+            if s.order_id and s.order_id in refs
+            else f"Sale: {s.origin} → {s.destination}",
+            reference=s.payment_reference,
+            created_at=s.created_at,
+            recorded_by=s.recorded_by,
+        )
+        for s in sales
+    ]
+
+
+async def has_sales_in(session: AsyncSession, account_id: uuid.UUID) -> bool:
+    return await repository.has_sales_in(session, account_id)

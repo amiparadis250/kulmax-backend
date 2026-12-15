@@ -84,6 +84,10 @@ class Sale(EntityMixin, Base):
         )
     )
     payment_reference: Mapped[str | None] = mapped_column(String(100))
+    # The money account it was received into (finance.md); null for sales from before finance.
+    account_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("money_accounts.id"), index=True
+    )
     note: Mapped[str | None] = mapped_column(Text)
     recorded_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     # Set when someone corrects the sale (owner decision 2026-12-02: wrong sales can be edited).

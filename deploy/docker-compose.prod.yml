@@ -90,6 +90,8 @@ services:
   # FastAPI (api.kulmaxapp.tech): /api/v1 and the hardware gateway ingest. Migrations: deploy.sh.
   api:
     <<: *backend
+    volumes:
+      - uploads_data:/app/uploads      # expense receipts: keep this volume (backup.sh saves it)
 
   # Scheduled jobs (no-data check, WhatsApp queue + reminders, WhatsApp session check). Exactly ONE.
   worker:
@@ -135,6 +137,7 @@ services:
 
 volumes:
   pg_data:
+  uploads_data:
   openwa_data:
   caddy_data:
   caddy_config:

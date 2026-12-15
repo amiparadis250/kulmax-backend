@@ -43,6 +43,8 @@ class SaleCreate(_In):
     amount: Amount
     payment_method: PaymentMethod
     payment_reference: Reference = None
+    # The money account it was received into (finance.md); optional.
+    account_id: uuid.UUID | None = None
     note: Note = None
     category_id: uuid.UUID
     # One-off sale: a client account, or a typed name (+ phone). A payment takes the order's.
@@ -63,6 +65,7 @@ class SaleUpdate(_In):
     amount: Amount | None = None
     payment_method: PaymentMethod | None = None
     payment_reference: Reference = None
+    account_id: uuid.UUID | None = None
     note: Note = None
     category_id: uuid.UUID | None = None
     client_id: uuid.UUID | None = None
@@ -84,6 +87,8 @@ class SaleRead(BaseModel):
     currency: Literal["RWF"]
     payment_method: PaymentMethod
     payment_reference: str | None
+    account_id: uuid.UUID | None
+    account_name: str | None
     note: str | None
     client_id: uuid.UUID | None
     client_name: str | None

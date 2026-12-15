@@ -6,7 +6,8 @@ Two audiences, each with its own Next.js app: **staff** (operations app) and **c
 
 What it does: **orders** (shipment requests: clients create them on the portal, staff handle
 them), **order messages** (client ↔ Kulmax thread per order), **clients** (portal accounts),
-**sales** (money received: payments for orders or one-off sales),
+**sales** (money received: payments for orders or one-off sales), **finance** (money accounts,
+expenses, payables, transfers, spending summary),
 **inquiries** (website contact form),
 **temperature monitoring** of ~10 cold-chain vehicles (the hardware provider's gateway pushes
 readings with an API key; Kulmax matches them to trucks by plate and to orders by time), and
@@ -143,6 +144,7 @@ Client-portal fixtures in `tests/features/clients/conftest.py`: `make_client(...
 | api_keys | implemented (Phase 5: one key per hardware provider; `tasks.py create-api-key`) |
 | readings, incidents, tracking | implemented; Phase 5: no sensors (plate → truck, time → order, No data job) |
 | sensors | retired 2026-12-05 (no sensor registry) |
+| finance | implemented: money accounts (code, funds add/withdraw, statement), expenses (paid now) and payables (paid later, payments), transfers, summary (money out, no profit), receipts (≤ 3 MB); `sales.account_id`. No invoices |
 | reports | implemented (JSON; CSV built in the app) |
 | dashboard | spec draft, skeleton only |
 

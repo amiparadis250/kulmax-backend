@@ -29,6 +29,7 @@ Field names below follow it (owner: frontend naming wins).
 | currency | char(3) | always `RWF` |
 | payment_method | varchar(20) | `cash` \| `mobile_money` \| `bank_transfer` \| `cheque` \| `other` |
 | payment_reference | varchar(100) | nullable (MoMo / bank reference) |
+| account_id | uuid | fk money_accounts, nullable: the money account it was received into (finance.md, 2026-12-14); must be active when chosen. `SaleRead` adds `account_id`, `account_name` |
 | note | text | nullable, ≤ 2000 |
 | recorded_by | uuid | fk users; the caller, never sent |
 | edited_by, edited_at | uuid fk users, timestamptz | nullable; set when a sale is corrected |

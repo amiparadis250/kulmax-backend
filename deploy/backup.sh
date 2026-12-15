@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Daily database backup: pg_dump -> gzip into /opt/kulmax/backups/, keeps the last 14 days.
+# Daily backup into /opt/kulmax/backups/, keeps the last 14 days: the database (pg_dump -> gzip)
+# and the uploaded receipts (tar.gz of the api's /app/uploads).
 # Cron (see DEPLOY.md):  0 2 * * *  root  /opt/kulmax/backup.sh >> /opt/kulmax/backups/backup.log 2>&1
 # Restore:  gunzip -c FILE.sql.gz | docker compose -f docker-compose.prod.yml exec -T db \
 #             sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
@@ -19,5 +20,12 @@ docker compose -f docker-compose.prod.yml exec -T db \
 mv "$tmp" "$file"
 chmod 600 "$file"
 
+uploads="$BACKUP_DIR/uploads-$(date +%Y-%m-%d_%H%M).tar.gz"
+docker compose -f docker-compose.prod.yml exec -T api tar -czf - -C /app uploads > "$uploads.partial"
+mv "$uploads.partial" "$uploads"
+chmod 600 "$uploads"
+# Restore receipts:  docker compose -f docker-compose.prod.yml exec -T api tar -xzf - -C /app < FILE.tar.gz
+
 find "$BACKUP_DIR" -name 'kulmax-*.sql.gz' -mtime +"$((KEEP_DAYS - 1))" -delete
+find "$BACKUP_DIR" -name 'uploads-*.tar.gz' -mtime +"$((KEEP_DAYS - 1))" -delete
 echo "$(date -Is) backup ok: $file ($(du -h "$file" | cut -f1))"

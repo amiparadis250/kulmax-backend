@@ -28,6 +28,8 @@ COPY --chown=kulmax migrations ./migrations
 COPY --chown=kulmax app ./app
 COPY --chown=kulmax scripts ./scripts
 COPY --chown=kulmax seed_data ./seed_data
+# Uploaded receipts (a Docker volume in production; owned by kulmax so the API can write).
+RUN mkdir -p /app/uploads && chown kulmax /app/uploads
 USER kulmax
 
 EXPOSE 8000

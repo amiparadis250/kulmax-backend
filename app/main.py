@@ -21,6 +21,7 @@ from app.features.auth.router_ops import router as auth_ops
 from app.features.clients.router_client import router as clients_client
 from app.features.clients.router_ops import router as clients_ops
 from app.features.dashboard.router_ops import router as dashboard_ops
+from app.features.finance.router_ops import router as finance_ops
 from app.features.incidents.router_ops import router as incidents_ops
 from app.features.inquiries.router_client import router as inquiries_client
 from app.features.inquiries.router_ops import router as inquiries_ops
@@ -55,6 +56,7 @@ OPS_ROUTERS: tuple[APIRouter, ...] = (
     orders_ops,
     order_messages_ops,
     sales_ops,
+    finance_ops,
     reports_ops,
     dashboard_ops,
     inquiries_ops,
