@@ -1328,6 +1328,30 @@ async def expense_references_taken(session: AsyncSession, references: Sequence[s
     return await repository.references_in(session, references)
 
 
+async def fill_missing_payees(session: AsyncSession, payees: dict[str, str]) -> int:
+    """Set the payee of expenses found by reference, only where none is recorded (for an import
+    whose first sheet had lost them). Returns how many were filled."""
+    filled = 0
+    for expense in await repository.expenses_by_reference(session, list(payees)):
+        if expense.payee is None and expense.reference is not None:
+            expense.payee = payees[expense.reference]
+            filled += 1
+    await session.commit()
+    return filled
+
+
+async def set_recorder_by_note(session: AsyncSession, note_prefix: str, user_id: uuid.UUID) -> int:
+    """Record every expense whose note starts with `note_prefix` (an import) and its payments as
+    entered by `user_id`. Returns how many expenses changed."""
+    expenses = await repository.expenses_with_note_prefix(session, note_prefix)
+    for e in expenses:
+        e.recorded_by = user_id
+    for p in await repository.payments_of_expenses(session, [e.id for e in expenses]):
+        p.recorded_by = user_id
+    await session.commit()
+    return len(expenses)
+
+
 async def seed_accounts_exist(session: AsyncSession) -> bool:
     return bool(await repository.accounts_with_codes(session, SEED_CODES))
 

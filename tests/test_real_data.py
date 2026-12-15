@@ -294,3 +294,73 @@ async def test_import_expenses_records_each_row_once(
     assert await import_expenses(session, rows, "ernest@kulmax.com") == (0, 3)
     count = select(func.count()).select_from(Expense)
     assert (await session.execute(count)).scalar_one() == 3
+
+
+async def test_fill_merchants_only_fills_missing_ones(
+    session: AsyncSession, tmp_path: Path, make_user: MakeUser
+) -> None:
+    from app.features.finance import service as finance
+    from app.features.finance.models import Expense
+    from app.features.finance.schemas import AccountCreate
+    from app.features.sales.models import PaymentMethod
+    from app.import_expenses import fill_merchants
+    from app.import_expenses import import_rows as import_expenses
+    from app.import_expenses import read_sheet as read_expenses
+
+    await make_user(Role.ACCOUNTANT, email="ernest@kulmax.com")
+    await finance.create_account(
+        session,
+        AccountCreate(
+            name="MTN MOMO",
+            category="mobile_money",
+            account_type=PaymentMethod.MOBILE_MONEY,
+            opening_balance=0,
+        ),
+    )
+    first = tmp_path / "first.csv"
+    first.write_text(EXPENSES_CSV, encoding="utf-8")
+    await import_expenses(session, read_expenses(first), "ernest@kulmax.com")
+
+    fixed = tmp_path / "fixed.csv"
+    fixed.write_text(
+        EXPENSES_CSV.replace("2.50795E+11", "250795123456")
+        .replace("2.50789E+11", "250789654321")
+        .replace("333388 | 250782624459", "someone else"),
+        encoding="utf-8",
+    )
+    assert await fill_merchants(session, read_expenses(fixed)) == 2
+    saved = (await session.execute(select(Expense).order_by(Expense.reference))).scalars().all()
+    assert [e.payee for e in saved] == ["250795123456", "333388 | 250782624459", "250789654321"]
+    assert await fill_merchants(session, read_expenses(fixed)) == 0
+
+
+async def test_set_recorder_moves_imported_expenses_and_payments(
+    session: AsyncSession, tmp_path: Path, make_user: MakeUser
+) -> None:
+    from app.features.finance import service as finance
+    from app.features.finance.models import Expense, ExpensePayment
+    from app.features.finance.schemas import AccountCreate
+    from app.features.sales.models import PaymentMethod
+    from app.import_expenses import import_rows as import_expenses
+    from app.import_expenses import read_sheet as read_expenses
+    from app.import_expenses import set_recorder
+
+    await make_user(Role.ACCOUNTANT, email="ernest@kulmax.com")
+    boss = await make_user(Role.ADMIN, email="admin@kulmax.com", full_name="Kulmax Admin")
+    await finance.create_account(
+        session,
+        AccountCreate(
+            name="MTN MOMO",
+            category="mobile_money",
+            account_type=PaymentMethod.MOBILE_MONEY,
+            opening_balance=0,
+        ),
+    )
+    sheet = tmp_path / "expenses.csv"
+    sheet.write_text(EXPENSES_CSV, encoding="utf-8")
+    await import_expenses(session, read_expenses(sheet), "ernest@kulmax.com")
+
+    assert await set_recorder(session, "admin@kulmax.com") == 3
+    expenses = (await session.execute(select(Expense))).scalars().all()
+    payments = (await session.execute(select(ExpensePayment))).scalars().all()
+    assert {e.recorded_by for e in expenses} == {p.recorded_by for p in payments} == {boss.id}

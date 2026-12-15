@@ -17,6 +17,10 @@ The folder is copied into the backend image, so on the server:
 
 Rows already in the database (same payment reference) are skipped, so running it again is safe.
 The expenses go to the money account named like "paid through" (MTN MoMo -> "MTN MOMO"); create it
-in Finance -> Accounts first. In the expenses sheet Excel turned most merchant phone numbers into
-2.50795E+11, which lost their digits: those rows are imported without a merchant.
+in Finance -> Accounts first. The first copy of this sheet had merchant numbers spoiled by Excel
+(2.50795E+11); this one is complete. On a database imported from the first copy, fill them in
+(only missing merchants, nothing else changes):
+
+    dc exec api python tasks.py import-expenses seed_data/expenses-2026-07-to-11.csv --recorder-email ernest@kulmax.com --fill-merchants --apply
+
 These files hold client names and payment references: keep this repository private.

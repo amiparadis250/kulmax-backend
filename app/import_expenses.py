@@ -13,6 +13,10 @@ service function the API uses, so every finance rule applies:
 - the time of day goes into the note ("Imported from the expenses sheet, 09:12").
 
 Rows whose reference is already on an expense are skipped, so running it twice is safe.
+`--fill-merchants` imports nothing: it only fills the merchant of expenses already imported (found
+by reference) that have none, from a sheet whose Merchant column is complete. `--set-recorder`
+imports nothing either: it records every imported expense (and its payment) as entered by the
+`--recorder-email` account.
 Without `--apply` it only reads the sheet and shows what it would do (a dry run).
 
     python tasks.py import-expenses seed_data/expenses-2026-07-to-11.csv \
@@ -250,11 +254,36 @@ async def import_rows(
     return imported, len(rows) - imported
 
 
-async def _apply(rows: list[Row], recorder_email: str, account_code: str | None) -> int:
+async def fill_merchants(session: AsyncSession, rows: list[Row]) -> int:
+    """Fill the missing merchant of already imported expenses. Returns how many were filled."""
+    payees = {r.reference: r.payee for r in rows if r.reference and r.payee}
+    return await finance.fill_missing_payees(session, payees)
+
+
+async def set_recorder(session: AsyncSession, recorder_email: str) -> int:
+    """Record every imported expense as entered by this staff account. Returns how many."""
+    me = await _recorder(session, recorder_email)
+    return await finance.set_recorder_by_note(session, IMPORT_NOTE, me.id)
+
+
+async def _apply(
+    rows: list[Row],
+    recorder_email: str,
+    account_code: str | None,
+    merchants_only: bool,
+    recorder_only: bool = False,
+) -> int:
     async with get_session_factory()() as session:
-        imported, skipped = await import_rows(session, rows, recorder_email, account_code)
+        if recorder_only:
+            changed = await set_recorder(session, recorder_email)
+            print(f"\n{changed} imported expense(s) now recorded by {recorder_email}.")
+        elif merchants_only:
+            filled = await fill_merchants(session, rows)
+            print(f"\nFilled the merchant of {filled} expense(s); nothing else was changed.")
+        else:
+            imported, skipped = await import_rows(session, rows, recorder_email, account_code)
+            print(f"\nImported {imported} expense(s); skipped {skipped} already in Kulmax.")
     await get_engine().dispose()
-    print(f"\nImported {imported} expense(s); skipped {skipped} already in Kulmax.")
     return 0
 
 
@@ -267,6 +296,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--account", help="Code of the money account for every row (default: by 'paid through')"
     )
+    parser.add_argument(
+        "--fill-merchants",
+        action="store_true",
+        help="Only fill missing merchants of expenses already imported (matched by reference)",
+    )
+    parser.add_argument(
+        "--set-recorder",
+        action="store_true",
+        help="Only change who recorded the imported expenses to --recorder-email",
+    )
     parser.add_argument("--apply", action="store_true", help="Import (default: only show)")
     args = parser.parse_args(argv)
     try:
@@ -278,11 +317,20 @@ def main(argv: list[str] | None = None) -> int:
         print("The sheet has no rows.", file=sys.stderr)
         return 1
     summary(rows)
+    if args.set_recorder:
+        print(
+            f"\n--set-recorder: every imported expense will show {args.recorder_email} as recorder."
+        )
+    if args.fill_merchants:
+        usable = sum(1 for r in rows if r.reference and r.payee)
+        print(f"\n--fill-merchants: {usable} rows have a merchant to fill in where one is missing.")
     if not args.apply:
-        print("\nDry run: nothing was imported. Run again with --apply to import.")
+        print("\nDry run: nothing was changed. Run again with --apply.")
         return 0
     import_feature_modules("service")
-    return asyncio.run(_apply(rows, args.recorder_email, args.account))
+    return asyncio.run(
+        _apply(rows, args.recorder_email, args.account, args.fill_merchants, args.set_recorder)
+    )
 
 
 if __name__ == "__main__":

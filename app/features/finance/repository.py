@@ -682,6 +682,31 @@ async def references_in(session: AsyncSession, references: Sequence[str]) -> set
     return {r for r in rows.scalars().all() if r is not None}
 
 
+async def expenses_by_reference(
+    session: AsyncSession, references: Sequence[str]
+) -> Sequence[Expense]:
+    if not references:
+        return []
+    rows = await session.execute(select(Expense).where(Expense.reference.in_(list(references))))
+    return rows.scalars().all()
+
+
+async def expenses_with_note_prefix(session: AsyncSession, prefix: str) -> Sequence[Expense]:
+    rows = await session.execute(select(Expense).where(Expense.note.startswith(prefix)))
+    return rows.scalars().all()
+
+
+async def payments_of_expenses(
+    session: AsyncSession, expense_ids: Sequence[uuid.UUID]
+) -> Sequence[ExpensePayment]:
+    if not expense_ids:
+        return []
+    rows = await session.execute(
+        select(ExpensePayment).where(ExpensePayment.expense_id.in_(list(expense_ids)))
+    )
+    return rows.scalars().all()
+
+
 async def expenses_with_note(session: AsyncSession, note: str) -> Sequence[Expense]:
     return (await session.execute(select(Expense).where(Expense.note == note))).scalars().all()
 
