@@ -388,6 +388,8 @@ async def _account_lines(session: AsyncSession, account: MoneyAccount) -> list[_
             "expense" if expense.kind == ExpenseKind.EXPENSE else "payable_payment"
         )
         label = what if kind == "expense" else f"Payment: {what}"
+        if payment.note and kind != "expense":
+            label += f" · {payment.note}"
         lines.append(
             _Line(
                 payment.id,
@@ -416,7 +418,8 @@ async def _account_lines(session: AsyncSession, account: MoneyAccount) -> list[_
                 "transfer_in" if incoming else "transfer_out",
                 t.transfer_date,
                 t.created_at,
-                f"Transfer from {other}" if incoming else f"Transfer to {other}",
+                (f"Transfer from {other}" if incoming else f"Transfer to {other}")
+                + (f" · {t.note}" if t.note else ""),
                 t.reference,
                 t.amount if incoming else ZERO,
                 ZERO if incoming else t.amount,
