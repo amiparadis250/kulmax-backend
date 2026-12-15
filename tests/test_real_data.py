@@ -364,3 +364,54 @@ async def test_set_recorder_moves_imported_expenses_and_payments(
     expenses = (await session.execute(select(Expense))).scalars().all()
     payments = (await session.execute(select(ExpensePayment))).scalars().all()
     assert {e.recorded_by for e in expenses} == {p.recorded_by for p in payments} == {boss.id}
+
+
+async def test_remove_import_deletes_only_imported_expenses(
+    session: AsyncSession, tmp_path: Path, make_user: MakeUser
+) -> None:
+    from app.core.auth import CurrentUser
+    from app.features.finance import service as finance
+    from app.features.finance.models import Expense, ExpenseKind, ExpensePayment
+    from app.features.finance.schemas import AccountCreate, ExpenseCreate
+    from app.features.sales.models import PaymentMethod
+    from app.import_expenses import import_rows as import_expenses
+    from app.import_expenses import read_sheet as read_expenses
+    from app.import_expenses import remove_import
+
+    ernest = await make_user(Role.ACCOUNTANT, email="ernest@kulmax.com")
+    momo = await finance.create_account(
+        session,
+        AccountCreate(
+            name="MTN MOMO",
+            category="mobile_money",
+            account_type=PaymentMethod.MOBILE_MONEY,
+            opening_balance=0,
+        ),
+    )
+    sheet = tmp_path / "expenses.csv"
+    sheet.write_text(EXPENSES_CSV, encoding="utf-8")
+    await import_expenses(session, read_expenses(sheet), "ernest@kulmax.com")
+    me = CurrentUser(id=ernest.id, email=ernest.email, full_name="E", role=Role.ACCOUNTANT)
+    fuel = next(c for c in await finance.list_categories(session) if c.name == "Fuel")
+    await finance.create_expense(
+        session,
+        me,
+        ExpenseCreate(
+            kind=ExpenseKind.EXPENSE,
+            expense_date=date(2026, 12, 1),
+            category_id=fuel.id,
+            amount=1_000,
+            account_id=momo.id,
+        ),
+    )
+
+    assert await remove_import(session) == (3, 3, 2)
+    left = (await session.execute(select(Expense))).scalars().all()
+    assert len(left) == 1
+    assert left[0].note is None
+    count = select(func.count()).select_from(ExpensePayment)
+    assert (await session.execute(count)).scalar_one() == 1
+    names = {c.name for c in await finance.list_categories(session, include_inactive=True)}
+    assert {"Mileage", "Maintenance and spares"}.isdisjoint(names)
+    assert "Fuel" in names
+    assert await remove_import(session) == (0, 0, 0)

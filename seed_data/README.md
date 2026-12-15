@@ -23,4 +23,9 @@ in Finance -> Accounts first. The first copy of this sheet had merchant numbers 
 
     dc exec api python tasks.py import-expenses seed_data/expenses-2026-07-to-11.csv --recorder-email ernest@kulmax.com --fill-merchants --apply
 
+To undo the whole expenses import (deletes every imported expense, its payment, and the
+Maintenance and spares / Mileage categories if unused; expenses entered in the app stay):
+
+    dc exec api python tasks.py import-expenses seed_data/expenses-2026-07-to-11.csv --recorder-email admin@kulmax.com --remove --apply
+
 These files hold client names and payment references: keep this repository private.

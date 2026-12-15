@@ -16,7 +16,9 @@ Rows whose reference is already on an expense are skipped, so running it twice i
 `--fill-merchants` imports nothing: it only fills the merchant of expenses already imported (found
 by reference) that have none, from a sheet whose Merchant column is complete. `--set-recorder`
 imports nothing either: it records every imported expense (and its payment) as entered by the
-`--recorder-email` account.
+`--recorder-email` account. `--remove` undoes the whole import: it deletes every imported expense
+(note "Imported from the expenses sheet"), its payment, and the categories the import created
+(Maintenance and spares, Mileage) when nothing else uses them.
 Without `--apply` it only reads the sheet and shows what it would do (a dry run).
 
     python tasks.py import-expenses seed_data/expenses-2026-07-to-11.csv \
@@ -49,6 +51,7 @@ from app.features.vehicles import service as vehicles_service
 
 IMPORT_NOTE = "Imported from the expenses sheet"
 CATEGORIES = {"maintenance and spare": "Maintenance and spares"}
+CREATED_CATEGORIES = ("Maintenance and spares", "Mileage")  # not among the built-in categories
 SCIENTIFIC = re.compile(r"\d+(\.\d+)?E\+\d+", re.IGNORECASE)
 
 
@@ -266,15 +269,27 @@ async def set_recorder(session: AsyncSession, recorder_email: str) -> int:
     return await finance.set_recorder_by_note(session, IMPORT_NOTE, me.id)
 
 
+async def remove_import(session: AsyncSession) -> tuple[int, int, int]:
+    """Delete everything the import added. Returns (expenses, payments, categories)."""
+    return await finance.remove_by_note(session, IMPORT_NOTE, CREATED_CATEGORIES)
+
+
 async def _apply(
     rows: list[Row],
     recorder_email: str,
     account_code: str | None,
     merchants_only: bool,
     recorder_only: bool = False,
+    remove: bool = False,
 ) -> int:
     async with get_session_factory()() as session:
-        if recorder_only:
+        if remove:
+            expenses, payments, categories = await remove_import(session)
+            print(
+                f"\nDeleted {expenses} imported expense(s), {payments} payment(s) "
+                f"and {categories} category(ies)."
+            )
+        elif recorder_only:
             changed = await set_recorder(session, recorder_email)
             print(f"\n{changed} imported expense(s) now recorded by {recorder_email}.")
         elif merchants_only:
@@ -306,6 +321,9 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Only change who recorded the imported expenses to --recorder-email",
     )
+    parser.add_argument(
+        "--remove", action="store_true", help="Undo the import: delete every imported expense"
+    )
     parser.add_argument("--apply", action="store_true", help="Import (default: only show)")
     args = parser.parse_args(argv)
     try:
@@ -317,6 +335,11 @@ def main(argv: list[str] | None = None) -> int:
         print("The sheet has no rows.", file=sys.stderr)
         return 1
     summary(rows)
+    if args.remove:
+        print(
+            "\n--remove: deletes every expense noted 'Imported from the expenses sheet', its"
+            " payment, and the categories Maintenance and spares / Mileage if unused."
+        )
     if args.set_recorder:
         print(
             f"\n--set-recorder: every imported expense will show {args.recorder_email} as recorder."
@@ -329,7 +352,14 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     import_feature_modules("service")
     return asyncio.run(
-        _apply(rows, args.recorder_email, args.account, args.fill_merchants, args.set_recorder)
+        _apply(
+            rows,
+            args.recorder_email,
+            args.account,
+            args.fill_merchants,
+            args.set_recorder,
+            args.remove,
+        )
     )
 
 

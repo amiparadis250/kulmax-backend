@@ -255,6 +255,11 @@ dc exec api python tasks.py import-expenses seed_data/expenses-2026-07-to-11.csv
 dc exec api python tasks.py import-expenses seed_data/expenses-2026-07-to-11.csv --recorder-email ernest@kulmax.com --apply  # import
 ```
 
+To undo the whole expenses import (deletes every imported expense, its payment, and the
+Maintenance and spares / Mileage categories if unused; expenses entered in the app stay):
+
+    dc exec api python tasks.py import-expenses seed_data/expenses-2026-07-to-11.csv --recorder-email admin@kulmax.com --remove --apply
+
 ### Example incidents (optional)
 The sales sheet has no temperature data, so incident and temperature screens are empty until a
 gateway sends readings. `seed-incidents` adds examples through the real path: readings for the

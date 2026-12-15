@@ -1352,6 +1352,29 @@ async def set_recorder_by_note(session: AsyncSession, note_prefix: str, user_id:
     return len(expenses)
 
 
+async def remove_by_note(
+    session: AsyncSession, note_prefix: str, category_names: Sequence[str] = ()
+) -> tuple[int, int, int]:
+    """Delete every expense whose note starts with `note_prefix` (an import), its payments and
+    receipt, then the named categories if no expense uses them any more. Returns (expenses,
+    payments, categories) deleted."""
+    expenses = await repository.expenses_with_note_prefix(session, note_prefix)
+    payments = await repository.payments_of_expenses(session, [e.id for e in expenses])
+    receipts = [e.receipt_key for e in expenses if e.receipt_key]
+    await repository.delete_all(session, payments)
+    await repository.delete_all(session, expenses)
+    categories = []
+    for name in category_names:
+        category = await repository.category_named(session, name)
+        if category is not None and await repository.category_count(session, category.id) == 0:
+            categories.append(category)
+    await repository.delete_all(session, categories)
+    await session.commit()
+    for key in receipts:
+        storage.delete(RECEIPTS, key)
+    return len(expenses), len(payments), len(categories)
+
+
 async def seed_accounts_exist(session: AsyncSession) -> bool:
     return bool(await repository.accounts_with_codes(session, SEED_CODES))
 
