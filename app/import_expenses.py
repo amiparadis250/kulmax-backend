@@ -10,7 +10,8 @@ service function the API uses, so every finance rule applies:
 - Merchant numbers that Excel turned into 2.50795E+11 have lost their digits: those rows get no
   merchant rather than a wrong one ("333388 | 250782624459" style values are kept);
 - a plate in "truck" must be an active truck in Kulmax;
-- the time of day goes into the note ("Imported from the expenses sheet, 09:12").
+- the note says who imported it and when it was paid ("Imported from the expenses sheet by
+  Kulmax Admin · paid 31 Jul 2026 at 09:12"; the name is the --recorder-email account's).
 
 Rows whose reference is already on an expense are skipped, so running it twice is safe.
 `--fill-merchants` imports nothing: it only fills the merchant of expenses already imported (found
@@ -222,6 +223,12 @@ async def _trucks(session: AsyncSession, plates: set[str]) -> dict[str, uuid.UUI
     return found
 
 
+def import_note(row: Row, recorder_name: str) -> str:
+    """The note on an imported expense: who imported it, and the day and time it was paid."""
+    paid = f"{row.day.day} {row.day:%b %Y}" + (f" at {row.time}" if row.time else "")
+    return f"{IMPORT_NOTE} by {recorder_name} · paid {paid}"
+
+
 async def import_rows(
     session: AsyncSession, rows: list[Row], recorder_email: str, account_code: str | None = None
 ) -> tuple[int, int]:
@@ -250,7 +257,7 @@ async def import_rows(
                 amount=r.amount,
                 account_id=accounts[r.account],
                 vehicle_id=trucks[r.plate] if r.plate else None,
-                note=f"{IMPORT_NOTE}, {r.time}" if r.time else IMPORT_NOTE,
+                note=import_note(r, me.full_name),
             ),
         )
         imported += 1

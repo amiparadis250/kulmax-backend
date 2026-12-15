@@ -263,7 +263,7 @@ async def test_import_expenses_records_each_row_once(
     from app.import_expenses import import_rows as import_expenses
     from app.import_expenses import read_sheet as read_expenses
 
-    ernest = await make_user(Role.ACCOUNTANT, email="ernest@kulmax.com")
+    ernest = await make_user(Role.ACCOUNTANT, email="ernest@kulmax.com", full_name="Ernest")
     momo = await finance.create_account(
         session,
         AccountCreate(
@@ -284,7 +284,7 @@ async def test_import_expenses_records_each_row_once(
     assert [e.payee for e in saved] == [None, "333388 | 250782624459", None]
     assert saved[1].description == "Diesel"
     assert saved[2].amount == 15_000
-    assert saved[0].note == "Imported from the expenses sheet, 09:12"
+    assert saved[0].note == "Imported from the expenses sheet by Ernest · paid 1 Jul 2026 at 09:12"
     assert all(e.recorded_by == ernest.id and e.amount_paid == e.amount for e in saved)
     payments = (await session.execute(select(ExpensePayment))).scalars().all()
     assert {p.account_id for p in payments} == {momo.id}
