@@ -21,6 +21,7 @@ Tasks:
   import-sales   import the real sales sheet CSV (dry run unless --apply; app/import_sales.py)
   real-data      both: remove-sample, then import seed_data/ sales + 10 orders (--recorder-email)
   seed-incidents example incidents + readings on 3 imported cold-chain trips (--admin-email)
+  seed-finance   3 test money accounts + 5 test expenses / payables (--admin-email; --remove)
   simulate-gateway  development only: drive demo trucks, post gateway readings (see --help)
 """
 
@@ -52,6 +53,7 @@ TASKS: dict[str, list[list[str]]] = {
     "import-sales": [[PY, "-m", "app.import_sales"]],
     "real-data": [[PY, "-m", "app.real_data"]],
     "seed-incidents": [[PY, "-m", "app.seed_incidents"]],
+    "seed-finance": [[PY, "-m", "app.seed_finance"]],
     "simulate-gateway": [[PY, "scripts/simulate_gateway.py"]],
 }
 

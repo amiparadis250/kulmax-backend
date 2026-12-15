@@ -4,6 +4,7 @@ app/import_sales.py)."""
 from datetime import date
 from pathlib import Path
 
+import pytest
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -170,3 +171,74 @@ async def test_example_incidents_come_from_readings_and_are_resolved(
     assert await _count(session, Notification, Notification.channel == Channel.WHATSAPP) == 0
     # Running it again finds no trip left.
     assert await seed_incidents._trips(session, 3) == []
+
+
+# --- seed-finance ------------------------------------------------------------------------------
+
+
+async def test_finance_test_data_is_added_once_and_removed_cleanly(
+    session: AsyncSession, make_user: MakeUser
+) -> None:
+    from app import seed_finance
+    from app.core.auth import CurrentUser
+    from app.core.errors import BusinessRuleError
+    from app.features.finance import service as finance
+    from app.features.finance.models import Expense, ExpensePayment, MoneyAccount
+
+    admin = await make_user(Role.ADMIN)
+    me = CurrentUser(id=admin.id, email=admin.email, full_name=admin.full_name, role=Role.ADMIN)
+    assert not await finance.seed_accounts_exist(session)
+
+    await seed_finance.add(session, me)
+    assert await finance.seed_accounts_exist(session)
+    accounts = (await session.execute(select(MoneyAccount))).scalars().all()
+    assert sorted(a.code for a in accounts) == sorted(finance.SEED_CODES)
+    expenses = (await session.execute(select(Expense))).scalars().all()
+    assert len(expenses) == 5
+    assert all(e.note == finance.SEED_NOTE for e in expenses)
+    assert sorted(e.kind.value for e in expenses) == ["expense"] * 3 + ["payable"] * 2
+    tax = next(e for e in expenses if e.payee == "RRA")
+    assert tax.amount_paid == 50_000
+
+    # A real record paid from a test account blocks removal.
+    bank = next(a for a in accounts if a.code == "TEST-BANK")
+    session.add(
+        Expense(
+            kind=tax.kind,
+            expense_date=tax.expense_date,
+            due_date=tax.due_date,
+            category_id=tax.category_id,
+            payee="Real supplier",
+            amount=1_000,
+            amount_paid=0,
+            recorded_by=admin.id,
+        )
+    )
+    await session.flush()
+    real = (
+        await session.execute(select(Expense).where(Expense.payee == "Real supplier"))
+    ).scalar_one()
+    payment = ExpensePayment(
+        expense_id=real.id,
+        payment_date=tax.expense_date,
+        amount=500,
+        account_id=bank.id,
+        recorded_by=admin.id,
+    )
+    session.add(payment)
+    await session.flush()
+    with pytest.raises(BusinessRuleError) as refused:
+        await finance.remove_seed_data(session)
+    assert refused.value.code == "test_account_in_use"
+    await session.delete(payment)
+    await session.flush()
+    await session.delete(real)
+    await session.flush()
+
+    accounts_gone, records_gone = await finance.remove_seed_data(session)
+    assert (accounts_gone, records_gone) == (3, 5)
+    assert (await session.execute(select(func.count()).select_from(MoneyAccount))).scalar_one() == 0
+    assert (await session.execute(select(func.count()).select_from(Expense))).scalar_one() == 0
+    assert (
+        await session.execute(select(func.count()).select_from(ExpensePayment))
+    ).scalar_one() == 0

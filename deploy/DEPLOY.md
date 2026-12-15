@@ -257,6 +257,18 @@ dc exec api python tasks.py seed-incidents --admin-email admin@kulmax.com       
 dc exec api python tasks.py seed-incidents --admin-email admin@kulmax.com --apply  # add
 ```
 
+### Finance test data (optional, removable)
+`seed-finance` adds 3 test accounts (TEST-CASH 200,000, TEST-MOMO 500,000, TEST-BANK 2,000,000
+opening) and 5 test records: 3 expenses paid from them and 2 payables (one due in 10 days, one
+5 days overdue and part-paid). Every record has the note "Test data (seed-finance)". Safe to run
+twice. `--remove` deletes all of it, with any transfer or funds movement on a test account; it
+refuses if a real bill payment or a sale used a test account (move that to a real account first).
+```bash
+dc exec api python tasks.py seed-finance --admin-email admin@kulmax.com                    # look
+dc exec api python tasks.py seed-finance --admin-email admin@kulmax.com --apply            # add
+dc exec api python tasks.py seed-finance --admin-email admin@kulmax.com --remove --apply   # remove
+```
+
 ## 4. Not set up yet
 - **Email to staff about incidents**: alerts go to WhatsApp and the dashboard bell; incident
   emails come later.

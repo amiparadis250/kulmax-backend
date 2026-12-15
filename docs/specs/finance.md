@@ -97,6 +97,11 @@ note, recorded_by, cancel fields.
 
 Errors: 403 other roles, 404 unknown ids, 409 duplicates and `already_cancelled`, 422 rules.
 
+Test data: `tasks.py seed-finance` (app/seed_finance.py) adds accounts TEST-CASH / TEST-MOMO /
+TEST-BANK and 5 records noted "Test data (seed-finance)" through this service; `--remove` deletes
+them with every transfer and funds movement on a test account (422 `test_account_in_use` if a real
+payment or a sale uses a test account).
+
 ## Acceptance criteria
 - [x] Dispatchers get 403 everywhere; admin and accountant can use everything.
 - [x] An expense needs the account it was paid through, lowers that account, shows "paid through".

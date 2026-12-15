@@ -660,3 +660,54 @@ async def open_bills(session: AsyncSession) -> Sequence[tuple[date, date | None,
         )
     )
     return [(d, due, Decimal(b)) for d, due, b in rows.all()]
+
+
+# --- test data (`tasks.py seed-finance`) ---------------------------------------------------------
+
+
+async def accounts_with_codes(
+    session: AsyncSession, codes: Sequence[str]
+) -> Sequence[MoneyAccount]:
+    rows = await session.execute(select(MoneyAccount).where(MoneyAccount.code.in_(codes)))
+    return rows.scalars().all()
+
+
+async def expenses_with_note(session: AsyncSession, note: str) -> Sequence[Expense]:
+    return (await session.execute(select(Expense).where(Expense.note == note))).scalars().all()
+
+
+async def payments_touching(
+    session: AsyncSession, account_ids: set[uuid.UUID], expense_ids: set[uuid.UUID]
+) -> Sequence[ExpensePayment]:
+    rows = await session.execute(
+        select(ExpensePayment).where(
+            or_(
+                ExpensePayment.account_id.in_(account_ids),
+                ExpensePayment.expense_id.in_(expense_ids),
+            )
+        )
+    )
+    return rows.scalars().all()
+
+
+async def movements_of(
+    session: AsyncSession, account_ids: set[uuid.UUID]
+) -> tuple[Sequence[AccountTransfer], Sequence[AccountAdjustment]]:
+    transfers = await session.execute(
+        select(AccountTransfer).where(
+            or_(
+                AccountTransfer.from_account_id.in_(account_ids),
+                AccountTransfer.to_account_id.in_(account_ids),
+            )
+        )
+    )
+    adjustments = await session.execute(
+        select(AccountAdjustment).where(AccountAdjustment.account_id.in_(account_ids))
+    )
+    return transfers.scalars().all(), adjustments.scalars().all()
+
+
+async def delete_all(session: AsyncSession, rows: Sequence[object]) -> None:
+    for row in rows:
+        await session.delete(row)
+    await session.flush()

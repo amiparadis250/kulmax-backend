@@ -1312,3 +1312,36 @@ async def remove_receipt(
     await session.commit()
     storage.delete(RECEIPTS, old)
     return await get_expense(session, expense.id)
+
+
+# --- test data (`tasks.py seed-finance`) ---------------------------------------------------------
+
+SEED_NOTE = "Test data (seed-finance)"
+SEED_CODES = ("TEST-CASH", "TEST-MOMO", "TEST-BANK")
+
+
+async def seed_accounts_exist(session: AsyncSession) -> bool:
+    return bool(await repository.accounts_with_codes(session, SEED_CODES))
+
+
+async def remove_seed_data(session: AsyncSession) -> tuple[int, int]:
+    """Delete the test accounts and test records made by `seed-finance` (and their payments,
+    transfers and funds movements). Refuses when a real record used a test account. Returns
+    (accounts, records) deleted."""
+    accounts = await repository.accounts_with_codes(session, SEED_CODES)
+    expenses = await repository.expenses_with_note(session, SEED_NOTE)
+    account_ids = {a.id for a in accounts}
+    expense_ids = {e.id for e in expenses}
+    payments = await repository.payments_touching(session, account_ids, expense_ids)
+    foreign = [p for p in payments if p.expense_id not in expense_ids]
+    if foreign or any([await sales_service.has_sales_in(session, a) for a in account_ids]):
+        raise BusinessRuleError(
+            "Real records use a test account: move or cancel them first",
+            code="test_account_in_use",
+        )
+    transfers, adjustments = await repository.movements_of(session, account_ids)
+    await repository.delete_all(session, [*payments, *transfers, *adjustments])
+    await repository.delete_all(session, expenses)
+    await repository.delete_all(session, accounts)
+    await session.commit()
+    return len(accounts), len(expenses)
